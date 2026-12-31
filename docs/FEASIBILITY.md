@@ -107,7 +107,7 @@ still in them.
 
 What this does not prove:
 
-- Of the 91 instructions it did not reach, 21 belong to the window change and were compared by eye. The others come from
+- Of the 91 instructions it did not reach, 22 belong to the window change and were compared by eye. The others come from
   `rebase.py` and have only its own check.
 - Emitted code was judged by the arguments given to the encoders. No generated code has been looked at yet.
 - Data that SPU programs use was not checked. They may build the old addresses themselves.
