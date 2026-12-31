@@ -193,9 +193,38 @@ way back was not timed. The emulator rewrites each instruction after its first f
 once per instruction, until the original access is put back.
 
 ### 5. Generated code
-GameOS lets an application run generated code only from its text segment, according to the notes of the ps3-dosbox
-project; heap and data memory crash. The code cache would have to be part of the SELF's text segment. The patched
-calls use absolute addresses below 32 MiB, so the handlers must stay at low addresses, which fits an image kept in place.
+A process may only execute from its text segments. The emulator writes code to two areas: the EE and IOP cache at
+`0x10000000` (48 MiB) and the VU0 cache at `0x18000000` (4 MiB).
+
+**They can stay there.** The kernel's program loader maps every loadable segment of the file at its own address, and
+makes it executable if its flags are read + execute (`5`; with the write flag, `7`, it is mapped as data). A segment can
+be larger than its part in the file, so the caches cost no file space. From reading `0x5004`, `0x4980` and `0x4d80` in the
+kernel: at most 32 program headers, 64 KiB pages, start below `0x30000000`. `test3_codecache/` has this layout and
+passes in RPCS3. That proves little about page protection, so **it still has to run on a console**. The Salsa64 and
+ps3-dosbox projects run generated code from the first text segment on real consoles; a second one is new here.
+
+**The lookup tables must move.** `liblv2` takes the two lowest free 256 MiB ranges when a process starts. With the tables
+at `0x20000000` the second one is `0x40000000`, which belongs to the PS2 window (seen in RPCS3). `tools/tables.py`
+moves them into ranges the program already uses:
+
+| | Before | After |
+|---|---|---|
+| EE lookup table, RAM part, 32 MiB | `0x20000000` | `0x04000000` |
+| EE lookup table, ROM part, 4 MiB | `0x2fc00000` | `0x13c00000` |
+
+54 instructions change: 11 handlers that merge the base into the address, and 3 places that build it. No instruction is
+added to generated code.
+
+**Handlers between the constants.** The page at `0x3000` also holds two handlers, at `0x3800` and `0x3880`, that generated
+code calls. An earlier version of `tools/rebase.py` moved them into data with the rest of the page, unpatched and cut
+short. They now stand in the text segment at `0x15e00`. Every address that the C code gives to the absolute-branch
+encoders is inside the text segment.
+
+Still open here:
+- VU0's data memory at `0x30000000` shares its first 64 KiB with a page that `liblv2` takes, so it has to move. It
+  also appears four times, 4 KiB apart, and a process gets no pages that small for this.
+- Six calls go into code below `0x10000`, which a process cannot have. They read a configuration file (`0x3960` to
+  `0x3af0`) and belong to the call layer.
 
 ## Speed
 

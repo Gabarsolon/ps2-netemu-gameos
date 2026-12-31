@@ -15,6 +15,7 @@ import sys
 import fixedaddr as f
 import highaddr as h
 import ps2window as p
+from tables import NEW, OLD, ROM
 
 M = (1 << 64) - 1
 STACK = 0xD0010000
@@ -37,6 +38,8 @@ def moved(v):
         return p.SPU2 + (v & 0x3FFFFF)
     if 8 << 32 <= v < (8 << 32) + 0x1000000:
         return p.SOUND + (v & 0xFFFFFF)
+    if (OLD <= v < OLD + 0x2000000 or OLD + ROM <= v < OLD + ROM + 0x400000):
+        return v - OLD + NEW
     s = v - (1 << 64) if v >> 63 else v
     return f.moved(s)
 

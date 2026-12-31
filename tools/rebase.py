@@ -17,6 +17,10 @@ ISLANDS, ISLANDS_END = 0x2FF940, 0x300000       # unused end of the text segment
 DATA_END = 0x74E930
 TOC_START = 0x749280
 LOW, LOW_SIZE = 0x3000, 0x900
+# Two handlers stand between the constants: old start, end, new start. Generated code calls them, so they must be in text.
+# The new place is unused: zeros in the file, and nothing refers to it.
+HANDLERS = ((0x3800, 0x3880, 0x15E00), (0x3880, 0x3940, 0x15E90))
+HANDLER_JUMP = 0x187C40
 STACK_TOPS = (0x3010, 0x37B8)
 TEMPLATES = {0x37D0: (0xE9E09910, 0xE9EC1910), 0x37D4: (0xF9E09910, 0xF9EC1910)}     # ld, std r15,-0x66f0(0)
 
@@ -180,6 +184,33 @@ class Patch:
                     self.put(va, w, branch(va, helper, 1))
                     self.add("emitted li made relative to r12")
 
+    def handlers(self):
+        """Copy the handlers of the constants page into the text segment, with r12 as the base."""
+        for start, end, to in HANDLERS:
+            body = [f.SET_BASE]
+            for va in range(start, end, 4):
+                w, at = self.old_word(va), to + len(body) * 4
+                if f.fixed(w) is not None and f.moved(f.fixed(w)) is not None:
+                    w = based(w, 12, f.BASE)
+                    self.add("accesses in handlers of the constants page")
+                elif w >> 26 == 14 and not w >> 16 & 31 and LOW <= w & 0xFFFF < LOW + LOW_SIZE:     # li rX,address
+                    w = w & 0xFFE00000 | 12 << 16 | f.moved(w & 0xFFFF) - f.BASE & 0xFFFF
+                    self.add("addresses built in handlers")
+                elif w >> 26 == 18:
+                    w = branch(at, f.target(va, w), w & 1)
+                body.append(w)
+                if w >> 26 == 18 and w & 1 or w == 0x4E800421:      # C code returns with any value in r12
+                    body.append(f.SET_BASE)
+            assert all(other <= to or to + len(body) * 4 <= other for _, _, other in HANDLERS)
+            for i, w in enumerate(body):
+                assert self.old_word(to + i * 4) == 0 and to + i * 4 not in self.word, hex(to + i * 4)
+                self.word[to + i * 4] = w
+        old = branch(HANDLER_JUMP, HANDLERS[0][0])
+        self.put(HANDLER_JUMP, old, branch(HANDLER_JUMP, HANDLERS[0][2]))
+
+    def old_word(self, va):
+        return struct.unpack(">I", self.old.read(va, 4))[0]
+
     def data(self):
         """New TOC values and the new constants page."""
         used = {f.TOC + h.s16(w & 0xFFFC) & ~7 for w in self.old.word
@@ -189,7 +220,11 @@ class Patch:
             if not TOC_START <= at < DATA_END:
                 continue
             value = struct.unpack(">q", self.old.read(at, 8))[0]
-            if f.moved(value) is not None:
+            moved = {start: to for start, _, to in HANDLERS}
+            if value in moved:
+                out[at] = struct.pack(">Q", moved[value])
+                self.add("pointers to handlers")
+            elif f.moved(value) is not None:
                 out[at] = struct.pack(">Q", f.moved(value))
                 self.add("TOC pointers")
         page = bytearray(self.old.read(LOW, LOW_SIZE))
@@ -254,6 +289,20 @@ def verify(patch, segs):
         toc, base = code.state[va]
         assert (toc if reg == 2 else base or va in code.islands), "base not set: %#x" % va
         checked += 1
+    for start, end, to in HANDLERS:
+        at = to
+        for va in range(start, end, 4):
+            while get(new, at) == f.SET_BASE:
+                at += 4
+            was, w = get(old, va), get(new, at)
+            if w >> 26 == 18:
+                assert f.target(at, w) == f.target(va, was)
+            elif w != was:
+                place = was & 0xFFFF if was >> 26 == 14 else f.fixed(was)
+                assert w >> 21 == was >> 21 and w >> 16 & 31 == 12 and f.BASE + effective(w)[1] == f.moved(place)
+            else:
+                assert f.fixed(w) is None and (w >> 26 != 14 or w >> 16 & 31), hex(at)
+            at += 4
     return changed, checked
 
 
@@ -280,6 +329,7 @@ def main():
     patch = Patch(segs)
     patch.accesses()
     patch.recompilers()
+    patch.handlers()
     data = patch.data()
     write(sys.argv[2], sys.argv[1], patch, data)
     for what, n in patch.count.items():
