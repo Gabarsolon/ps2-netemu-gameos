@@ -20,10 +20,10 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   addresses works on the console.
 - The window at `0x40000000`, fault reporting and rewriting the faulting instruction all work in a process on the
   console (`test2_window`, all stages).
-- The fixed addresses can move behind the emulator's data. All but 89 of the 3250 accesses have a base register for
-  it, if `r12` is taken out of the recompilers' pools (see FEASIBILITY.md).
-- Next, on the PC: a patcher that rewrites these accesses, checked by comparing the disassembly before and after. Then
-  the 89 by hand, and the vector accesses in generated code.
+- `tools/rebase.py` moves the fixed addresses behind the emulator's data and takes `r12` out of the recompilers' pools
+  (see FEASIBILITY.md). Its output passes its own checks on the PC. It has not run anywhere.
+- Next, on the PC: make generated code use the 2 GiB window for PS2 addresses, then move the code cache into the text
+  segment.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.

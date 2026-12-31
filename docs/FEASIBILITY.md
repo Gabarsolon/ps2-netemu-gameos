@@ -74,32 +74,43 @@ four BIOS versions and eight games. It only sees addresses that are constants in
 kernel-view registers at `0xb1000000`, and what a stray access to the unused parts of the window should do.
 
 **Fixed addresses.** 3055 loads and stores in the main code use an address just below zero without a base register,
-such as `std r5,-0x66b8(0)`, and 195 use `0..0x7fff`. A process can map neither. Both areas are 32 KiB, so together
-they fit in 64 KiB of `0x74e930..0x800000`, which the image leaves empty (read). With address 0 moved to `0x758000`,
-an access only needs a base register, and stays one instruction. `tools/fixedaddr.py` looks for one (read, not
-tested):
+such as `std r5,-0x66b8(0)`, and 195 use `0..0x7fff`. A process can map neither. `tools/rebase.py` moves both areas to
+`0x74e930..0x758000`, which the image leaves empty, and gives each access a base register (checked on the PC, not run):
 
-| Accesses | Base |
-|---|---|
-| 519 | `r2`, which holds the TOC `0x751280` in C code and is close enough |
-| 2239 | `r12`, in generated code and in the stubs it calls |
-| 372 | `r12` as well, in 25 stubs that restore registers after C code. They need one `addi r12,r2,0x6d80` first, and have room for it because they no longer load `r12` |
-| 89 | open: hand-written code at `0x186780..0x187c40` |
-| 31 | none needed: a write to address 0 that stops the emulator after a failed check |
+| Old address | New address | From `r12 = 0x750000` |
+|---|---|---|
+| `-0x8000..-1` | `0x750000..0x757fff` | `0..0x7fff` |
+| `0x3000..0x38ff` | `0x74f000..0x74f8ff` | `-0x1000..-0x701` |
+| below `0x1000` | none | 75 accesses that crash on purpose after a failed check |
 
-For 686 of the accesses the state of the registers is a guess from the surrounding function. Another 161 places build
-such an address with `li`, which becomes `addi` with the same base.
+The base must end in `0000`. The recompilers take the low 16 bits of a pointer as the displacement of the instruction
+they emit, and with this base those bits stay right.
 
-`r12` is free for this only after two changes in the recompilers (read):
+What the patcher changes (counts from its output):
 
-- It has to leave their register pools: `r1..r12` for the EE and IOP (filled at `0x1e0df8`, reset at `0x1e18e8`),
-  `r3..r12` for VU0 (`0x1ac104`, `0x1ac770`). No emitter names `r12` directly. The other registers are taken: in EE code
-  `r0` is the base of PS2 memory, `r13` counts cycles, `r14` is the program counter, `r15` the address of a hardware
-  access, and `r16..r31` appear to hold PS2 registers permanently. One register less in the pool costs some speed; how
-  much is not known.
-- The code they generate uses fixed addresses too. For normal loads and stores this is a patch in 14 encoder
-  functions, which get base 0 passed in. About 200 places that emit vector loads and stores without a base have to be
-  checked one by one.
+- 471 accesses go through `r2`, which holds the TOC `0x751280` in C code, and 2678 through `r12`.
+- 186 addresses built with `li` become `addi` with the same base.
+- 26 stubs that restore registers after C code set `r12` first, in the place where they used to load it.
+- 28 accesses, mostly in the hand-written code at `0x186780..0x187c48`, take a detour through the unused end of the
+  text segment, because `r12` has to be set there first.
+- 155 pointers in the TOC, the constants page and two stack tops in it are moved.
+- `r12` leaves the recompilers' register pools: `r1..r12` for the EE and IOP, `r3..r12` for VU0. One register less
+  costs some speed; how much is not known. The other registers are taken: in EE code `r0` is the base of PS2 memory,
+  `r13` counts cycles, `r14` is the program counter, `r15` the address of a hardware access, and `r16..r31` appear to
+  hold PS2 registers permanently.
+- 14 encoders and 49 calls that emit `li` now make generated code use `r12`. Vector loads and stores get their address
+  either that way or from the moved pointers.
+
+The patcher then reads its output back. It checks that no fixed access is left except the 75, that each changed one is
+the same instruction reaching the moved address, and that its base register is set on every path the tool can follow.
+What this does not prove:
+
+- For about 700 of the accesses the state of the registers at the start is a guess from the surrounding function.
+- The emulator's own kernel code below `0x16000` is untouched. It has to be replaced anyway.
+- The changes to the recompilers follow from reading them. No generated code has been looked at yet.
+
+The page at `-0x2000` looks like device registers because it is accessed byte-reversed. It is memory: the value of a
+hardware register access is passed through it in PS2 byte order (read).
 
 ### 2. Memory
 The image and the fixed objects need 220.8 MiB, before USB, disk and stack buffers. A GameOS game process
