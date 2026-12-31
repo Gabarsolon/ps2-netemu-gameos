@@ -16,8 +16,10 @@ accesses. See obstacle 1 in FEASIBILITY.md.
 ## Status (2026-12-31)
 - Test 1: not run. Reading the kernel shows an unmodified one refuses these addresses (see FEASIBILITY.md).
 - Test 2: main memory measured, 213 MiB. Video memory is still open.
-- 1.75 GiB of addresses is free below 4 GiB. That is less than the 4 GiB the EE window spans today.
-- Next, on the PC: which PS2 address ranges games and the BIOS really use, and a layout for them below 4 GiB.
+- A 2 GiB window for the PS2 address space has no overlaps (see FEASIBILITY.md). Mapping PS2 RAM at its mirror
+  addresses works on the console.
+- Next, on the console: `test2_window` stage 2 (does `0x40000000` come free, does fault reporting work), then stage 3
+  (rewriting the faulting instruction).
 - Next, on the PC: which of the fixed-address accesses remain once the emulator's own kernel and interrupt code are
   replaced.
 

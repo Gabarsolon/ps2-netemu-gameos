@@ -42,5 +42,8 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
    XMB is back.
 5. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`.
 
+A hang loses files created shortly before it. Upload the log file first and let the app write into it, as
+`local/console.sh` does. Resume a faulting thread only once it is parked, or LV2 panics.
+
 One run per question. Before writing to `dev_flash`, get the user's agreement, back up the file, and compare
 hashes after the write.

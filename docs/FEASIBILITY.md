@@ -57,9 +57,21 @@ The decompiled code shows 21 functions that emit accesses with base `r0`, and 10
 This is a lower bound. The handlers checked emit the `rldicl` as its own step. An `rlwinm` with a mask could take
 its place at no cost in instructions, which would bring the access below 4 GiB.
 
-One mask is not enough, though: scratchpad `0x70000000` and RAM mirror `0x30000000` both become `0x10000000` with a
-512 MiB mask, which is where the hardware registers are. This has to be solved with another layout, an extra
-instruction, or a kernel change.
+**A layout that fits.** `tools/window.py` checks which PS2 ranges would share a page:
+
+| Bits kept | Window | Result |
+|---|---|---|
+| 29 | 512 MiB | scratchpad and a RAM mirror land on hardware registers |
+| 30 | 1 GiB | scratchpad `0x70000000` lands on the kernel's view of the registers, `0xb0000000` |
+| 31 | 2 GiB | no overlaps, if the first MiB of the RAM mirror at `0x30000000` stays unmapped |
+
+With 31 bits the last thing needed is the scratchpad page, so the window takes 1.75 GiB plus 64 KiB. Video memory
+starts at `0xc0000000`, so the window has to start at `0x4fff0000` or lower.
+
+The list of ranges comes from the PS2's address map and from `tools/eeaddr.py`, which reads the addresses used by
+four BIOS versions and eight games. It only sees addresses that are constants in the code. Games do use
+`0xb0001000`, which rules out 30 bits. Two things are open: whether anything needs the first MiB at `0x30000000` or
+kernel-view registers at `0xb1000000`, and what a stray access to the unused parts of the window should do.
 
 **Fixed addresses.** 3055 loads and stores in the main code use an address just below zero without a base register,
 such as `std r5,-0x66b8(0)`, and 195 use `0..0x7fff`. A process can map neither. Each needs a patch, a kernel
@@ -86,7 +98,16 @@ SPUs, with two sharing one, so sharing more may be possible. Which roles can sha
 The recompiler relies on them (read). An access to a hardware register faults, and `0x2efcc` replaces that
 instruction in the code cache with a call to a handler. The handler can later put a normal access back
 (`0x2e6bc`, `0x2ec58`). So most faults should happen once for each instruction, and their speed matters less than feared.
-A process still needs a way to receive the fault, change the code and continue.
+LV2 has the calls for this (read): report faults of an address range to an event queue (327), read the faulting
+thread's registers (58) and resume it (57), after which it repeats the instruction. Two rules came out of it:
+
+- The range must be reserved without access for SPUs (flags `0x20c` in call 330), or call 327 returns `0x80010002`
+  (read, and the refusal was measured).
+- LV2 sends the event before it parks the thread. Call 57 panics the kernel if it finds the thread neither running
+  nor parked (read at `0x1fa08`). The handler must not run ahead of the faulting thread. This is the likely
+  cause of the console hang on 2026-12-31, which left no log.
+
+Not measured yet: whether the whole cycle works in a process, and how long it takes.
 
 ### 5. Generated code
 GameOS lets an application run generated code only from its text segment, according to the notes of the ps3-dosbox
@@ -134,10 +155,12 @@ This comes from reading the kernel; no address above 4 GiB was tried on a consol
 | | Result |
 |---|---|
 | Main memory of the process | `0xd500000`, 213 MiB |
-| Still free in the test app | `0x92e0000`, 146.9 MiB (what holds the other 66 MiB was not checked) |
+| Still free in the test app | `0x92e0000`, 146.9 MiB. The SDK's default heap takes 64 MiB of the rest |
 | Free 256 MiB address ranges | 7, from `0x50000000` to `0xbfffffff` |
 | Mapping 1 MiB at `0xb0000000`, write and read back | works |
+| The same 32 MiB of memory mapped at three addresses 512 and 768 MiB apart (`test2_window/`) | works, all three show the same data |
 
 - **Address space is not the limit below 4 GiB.** 1.75 GiB is free, and the emulator's memory objects add up to
-  171.3 MiB. Alignment and the address arithmetic in the code still have to be checked.
+  171.3 MiB. The range at `0x40000000` was taken by the test app's own heap in both runs. RPCS3 hands it out when that
+  heap does not exist; on the console this is not measured yet, and the 31-bit window depends on it.
 - **Main memory is.** The known need is 220.8 MiB, so at least 7.8 MiB must go before anything else is added.
