@@ -1,0 +1,98 @@
+"""Send every kernel call, hypervisor call and privileged instruction of the emulator to the port.
+
+Usage: python kcalls.py <in.elf> <out.elf> <address of port_trap, hex>
+
+The emulator brings its own kernel at 0..0x16000. A GameOS process has none of that, so the space 0x10000..0x15c00 is
+reused: each patched instruction becomes a branch to its own stub there, and the stub enters port_trap (port/source/trap.S)
+with the caller's registers saved below its red zone. The code from 0x15c00 on is still used and stays.
+
+Stub, 10 words: open a frame, save r0 and LR, call the common part, restore them, close the frame, go back, and the
+original instruction word, which tells port_trap what to do. Calls into the emulator's low memory (0x3960 to 0x3af0)
+get a stub that returns instead. Code that the port must never reach (the old start function, its page table code, the
+performance counters) gets a trap instruction, so that a mistake shows its own address.
+"""
+import struct
+import sys
+
+import highaddr as h
+
+START, CODE_END = 0x16000, 0x290000
+STUBS, STUBS_END = 0x10000, 0x15C00
+FRAME = 0x500
+LOW_CALLS = (0x3960, 0x39B0, 0x3A00, 0x3A50, 0x3AA0, 0x3AF0)
+NEVER = ((0x16000, 0x16E74), (0x16E74, 0x18F88), (0x1183A8, 0x118850))
+TRAP = 0x7FE00008
+
+
+def kind(w):
+    """True for an instruction that a GameOS process may not run, or that means something else there."""
+    if w in (0x44000002, 0x44000022):
+        return True
+    if w >> 26 != 31 or w & 1:
+        return False
+    xo = w >> 1 & 0x3FF
+    spr = (w >> 16 & 31) | (w >> 11 & 31) << 5
+    return xo in (83, 146, 178, 402, 434, 498) or (xo == 339 and spr in (136, 22)) or (xo == 467 and spr == 22)
+
+
+def branch(at, to, link=0):
+    d = to - at
+    assert -0x2000000 <= d < 0x2000000 and d % 4 == 0
+    return 0x48000000 | (d & 0x3FFFFFC) | link
+
+
+def main():
+    src, dst, trap = sys.argv[1], sys.argv[2], int(sys.argv[3], 16)
+    segs = h.load(src)
+    read = h.reader(segs)
+    blob = bytearray(open(src, "rb").read())
+    phoff, = struct.unpack_from(">Q", blob, 0x20)
+    first = next(p for p in (struct.unpack_from(">IIQQQQQQ", blob, phoff + i * 56) for i in range(8)) if p[0] == 1 and p[3] == 0)
+    put = lambda a, words: struct.pack_into(">%dI" % len(words), blob, first[2] + a, *words)
+    code = struct.unpack(">%dI" % ((CODE_END - START) // 4), read(START, CODE_END - START))
+
+    put(STUBS, [0] * ((STUBS_END - STUBS) // 4))
+    common = STUBS
+    put(common, [0x7C0902A6, 0xF8010110,                                   # mfctr r0; std r0,0x110(r1)
+                 0x3C000000 | trap >> 16, 0x60000000 | trap & 0xFFFF,      # r0 = port_trap
+                 0x7C0903A6, 0x4E800420])                                  # mtctr r0; bctr
+    at = common + 0x20
+
+    def stub(back, word):
+        nonlocal at
+        here = at
+        assert here + 40 <= STUBS_END, "no room for the stubs"
+        put(here, [0xF8210001 | (-FRAME & 0xFFFC), 0xF8010100, 0x7C0802A6, 0xF8010108,
+                   branch(here + 16, common, 1),
+                   0x7C0803A6, 0xE8010100, 0x38210000 | FRAME,             # mtlr r0; ld r0,0x100(r1); addi r1,r1,FRAME
+                   branch(here + 32, back) if back else 0x4E800020, word])
+        at += 40
+        return here
+
+    sites = never = 0
+    for i, w in enumerate(code):
+        a = START + 4 * i
+        if not kind(w):
+            continue
+        if any(x <= a < y for x, y in NEVER):
+            put(a, [TRAP])
+            never += 1
+        else:
+            put(a, [branch(a, stub(a + 4, w))])
+            sites += 1
+    low = {t: stub(0, t) for t in LOW_CALLS}
+    calls = 0
+    for i, w in enumerate(code):
+        a = START + 4 * i
+        if w >> 26 == 18:
+            d = (w & 0x3FFFFFC) - ((w & 0x2000000) << 1)
+            t = d if w & 2 else a + d
+            if t in low:
+                put(a, [branch(a, low[t], w & 1)])
+                calls += 1
+    open(dst, "wb").write(blob)
+    print("%d instructions and %d low calls redirected, %d never reached, stubs %#x..%#x of %#x" % (sites, calls, never, common, at, STUBS_END))
+
+
+if __name__ == "__main__":
+    main()
