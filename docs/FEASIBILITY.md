@@ -177,8 +177,9 @@ stacks, libraries and what the port itself adds:
   The data segment is split around it.
 
 ### 3. SPUs
-It creates 7, while GameOS gives a process 6 (assumed). Eight logical roles are already spread over the seven
-SPUs, with two sharing one, so sharing more may be possible. Which roles can share is unknown.
+It creates 7; GameOS gives a process 6, of which 5 can be raw. The seventh is shared by the video decoder and a second
+graphics helper, and the emulator can already work without that helper. What is missing is a place for the video decoder.
+The SPU addresses also have to move. See [CALLS.md](CALLS.md).
 
 ### 4. Memory faults
 The recompiler relies on them (read). An access to a hardware register faults, and `0x2efcc` replaces that

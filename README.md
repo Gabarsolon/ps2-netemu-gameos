@@ -30,6 +30,7 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/lockstep.py <original elf> <patched elf>` | where the patched code behaves differently from the original |
 | `tools/window.py` | whether the PS2 address space fits in a smaller window |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |
+| `tools/lv2scan.py <elf>` | the GameOS calls of a normal process, such as `ps1_netemu` |
 | `tools/privscan.py <elf>` | instructions a GameOS process may not execute |
 
 No Sony files are included, and none may be committed.

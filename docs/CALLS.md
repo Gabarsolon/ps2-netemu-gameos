@@ -1,0 +1,84 @@
+# The emulator's kernel and hypervisor calls
+
+What has to replace each call when `ps2_netemu` runs as a GameOS process. All of this comes from reading the code
+(`tools/hvscan.py`, `tools/lv2scan.py`); nothing here has run.
+
+The reference is `ps1_netemu` 4.93, which is already a GameOS process. It uses LV2 calls for raw SPUs (150 to 163), the
+graphics chip (668 to 677), storage (600 to 621) and USB (530 to 579), and the libraries `cellAudio` and `cellSysutil`.
+
+## Its own kernel
+
+It sits at `0..0x16000` and is entered with `sc 0`. A negative number in `r11` goes straight on to LV1. The two hardware
+threads have different call tables (`0x749398` and `0x749380`).
+
+| Call | Thread | Does | Replacement |
+|---|---|---|---|
+| 0 | both | returns interrupt depth and task number | value kept by the port |
+| 5, 6 | both | interrupts off, restore | a lock shared by everything that acts as an interrupt |
+| 0x10 | both | stop with an error | log and leave the process |
+| 1, 2 | both | start the scheduler, return from an interrupt | part of the scheduler |
+| 3, 4 | both | patches two words of the kernel itself | drop |
+| 7 | 0 | wait until one of these event bits arrives | scheduler |
+| 8 | 0 | send event bits to all tasks | scheduler |
+| 9 | 0 | take event bits without waiting | scheduler |
+| 0x11 | 0 | checked copy for the performance counters | drop |
+| 0x12 | 0 | command to the disc drive (LV1 248) | storage call 604 |
+| 0x13, 0x14 | 0 | block and unblock tasks 11 and 12 around a delay | scheduler |
+| 0xa, 0xb | 1 | remove and set traps in the code when the seventh SPU changes its job | same, on the text segment |
+| 0xe, 0xf | 1 | stop the EE's event timer, start it with a new deadline | timer kept by the port |
+| 0xc | 1 | time left on that timer | same |
+
+Thread 0 runs 8 tasks. Each has a mask of events it waits for and a mask of events that arrived. The kernel always
+continues the last task in the table that has one it waits for. Interrupts only set event bits.
+
+The tasks expect that only one of them runs at a time, so eight normal GameOS threads side by side would not be safe.
+The plan is one GameOS thread that switches between the tasks itself. Other threads receive the GameOS events and turn
+them into event bits.
+
+## LV1 calls
+
+Most of them are made once, by the start function `0x17324`. A new start function replaces it.
+
+| Group | Calls | Replacement |
+|---|---|---|
+| Memory and address space | 0, 1, 2, 7, 69, 73, 74, 95, 97, 98 | drop: the program loader and LV2 do this |
+| Performance counters | 140 to 157 | drop |
+| Files on a development host (inferred from the arguments: a path and a buffer) | 124, 125, 126, 136 | drop |
+| Interrupts | 18, 26, 27, 28, 120, 197 | event queues; 26 is not understood yet |
+| SPUs | 57, 61, 66, 67, 78, 207 | raw SPU calls 150 to 163 |
+| Graphics | 15, 116, 118, 210, 212, 214, 217, 221, 225, 227, 228 | calls 668 to 677 |
+| Disc, hard disk, USB | 170 to 172, 174 to 179, 245, 246, 248, 249 | storage and USB calls; files instead of its own file system |
+| Virtual serial ports: video mode, system manager | 162 to 166 | `cellVideoOut`, `cellSysutil` |
+| Other | 9, 91, 255 | yield; fixed values; leave the process |
+
+32 of the 76 calls go away, and the rest have a counterpart that `ps1_netemu` or a library already uses.
+
+## SPUs
+
+| Role | Program | SPU |
+|---|---|---|
+| 0 | `spu_iop` | 0 |
+| 1 | `spu_spu2` | 1 |
+| 2 | `spu_vu1` | 2 |
+| 3 | `spu_eedma` | 3 |
+| 4 | graphics, front end | 4 |
+| 5 | graphics, back end (`be`) | 5 |
+| 6 | `spu_ipu`, video decoder | 6 |
+| 7 | graphics, second back end, same program as role 5 | 6 |
+
+Roles 6 and 7 take turns: when a game decodes video, the second back end is saved and stopped, and one back end does
+the work alone (`0x11a7d8`, `0x11a8c8`). So the emulator already runs with six SPUs' worth of roles, 0 to 5, except
+while the video decoder works.
+
+`ps1_netemu` asks for 6 SPUs, 5 of them raw (call 169 at `0xb3ad0`), and the kernel only accepts fewer raw SPUs than SPUs.
+Two problems remain: one role has to run as a normal SPU thread, and video needs a seventh place. The second one could
+share an SPU with a role that is idle during video.
+
+**New addresses.** The code reaches the SPUs at `0x40000000 + n * 0x80000`, inside the new PS2 window. GameOS puts raw
+SPUs at `0xe0000000 + n * 0x100000`, with the same layout inside. At least 165 places in 79 functions need the change. The
+privileged registers at `0x5006xxxx` (48 places in 10 functions, mostly the switch between roles 6 and 7) do not exist
+for a process.
+
+## Video memory
+
+The emulator allocates `0xf800000` bytes. `ps1_netemu` asks for up to `0xf900000` as a process (`0x12030`), so this should fit.

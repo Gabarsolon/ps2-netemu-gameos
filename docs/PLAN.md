@@ -28,7 +28,9 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   console. `tools/tables.py` moves the lookup tables out of the way.
 - `tools/vu0mem.py` moves the data memory of VU0 into the window, and `tools/ram.py` saves 24.2 MiB, which puts the
   emulator 16.4 MiB below what a process gets. Neither result has run anywhere.
-- Next, on the PC: replace the emulator's own kernel and hypervisor calls.
+- All kernel and hypervisor calls are sorted in [CALLS.md](CALLS.md): 32 of 76 LV1 calls go away, the others have a GameOS
+  counterpart.
+- Next, on the PC: move the SPU addresses, then write the scheduler and the new start function.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
