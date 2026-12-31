@@ -101,7 +101,8 @@ GameOS gives raw SPUs the map of the process, the same for all. Two ways out:
 - Write the seven maps into the SPUs' segment registers from the kernel. This is the plan. It needs custom firmware and a
   small payload that lives in memory only. In LV2 4.93 the object of raw SPU `n` is
   `*(*(0x8000000000349010) + 0x21d8 + 8n)`, its first word points to the SPU object, and `0x35ec0` writes one segment
-  entry at `*(SPU object + 0xa8) + 0x61108/0x61118/0x61110` (index, segment, address). Nothing of this has run.
+  entry at `*(SPU object + 0xa8) + 0x61108/0x61118/0x61110` (index, segment, address). The path to the registers is
+  measured. The first try to use them powered off the console, cause not known yet (see `test4_spumap`).
 
 Each entry moves a whole 256 MiB range, so every target needs its own range that starts at offset 0. The sound buffer at
 `0xa0400000` breaks that rule and has to move. SPU programs that use addresses of other SPUs also need the new distance of

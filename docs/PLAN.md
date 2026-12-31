@@ -32,7 +32,8 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   counterpart.
 - `tools/spuaddr.py` moves the main CPU's SPU addresses to `0xe0000000`. Checked on the PC, not run.
 - Each SPU used its own address map, which a process cannot set up (see [CALLS.md](CALLS.md), "Address map of each SPU").
-- Next: a kernel payload for the SPU maps, then the scheduler and the new start function.
+- `test4_spumap` tried to set those maps through the kernel and powered off the console (2027-01-01).
+- Next: find out which step did that, or patch the SPU programs instead. Then the scheduler and the new start function.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
