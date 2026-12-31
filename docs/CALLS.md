@@ -120,26 +120,43 @@ GameOS gives raw SPUs the map of the process, the same for all. Of two ways out,
   entry at `*(SPU object + 0xa8) + 0x61108/0x61118/0x61110` (index, segment, address). The path to the registers is
   measured. The first try to use them powered off the console (see `test4_spumap`), so this is dropped.
 
-Design for the patch (read from the programs, nothing written yet): every write of a transfer address (`wrch $ch18`)
-branches to its own stub, which looks up the new range by the top 4 bits of the address, writes it, and branches back.
-That is 6 instructions plus saving two registers.
+`tools/spudma.py` does the first one. Its output passes its own checks on the PC and has not run anywhere.
 
-| Program | Address writes | Special cases |
-|---|---|---|
-| `spu_iop` | 118 | 8 writes of a fixed high address half (5 trace, 3 EE memory), 11 loaded from memory |
-| `spu_spu2` | 143 | 5 list transfers |
-| `spu_vu1` | 13 | high half 1 in two places; uses SPU interrupts, so a stub must survive one |
-| `spu_eedma` | 75 | |
-| graphics front end | 76 | 8 list transfers, 6 more transfers with a command not identified |
-| graphics back end | 32 | 2 transfers with a command not identified |
-| `spu_ipu` | 47 | |
+- **Stubs.** Every write of a transfer address (`wrch $ch18`, 504 of them) branches to its own stub of 12 instructions.
+  The stub saves two registers, adds an offset from a table of 16 words (chosen by the top 4 bits of the address), writes
+  the channel and branches back. No program has asynchronous interrupts, so one save area per program is enough.
+- **Lists.** 13 writes start a list transfer; their address is in the local store and stays. Three of the five in
+  `spu_spu2` are live and use two bases stored at `0x178dc` and `0x178e4`, which are translated there; the other two are
+  in functions that nothing calls. All 8 in the graphics front end point at graphics memory (read from the code that
+  builds them), so that memory has to stay at `0xb4000000`. In the PS2 window this is EE address `0x74000000`, where the
+  PS2 has nothing.
+- **High address halves.** 8 writes in `spu_iop` (5 trace, 3 EE memory) and 2 in `spu_vu1` become no-ops, and the address
+  write behind each uses its own table. 13 more in `spu_iop` load the high half from `0x2b090..0x2b130`, which is zero in
+  the image and which no instruction found so far writes. They are unchanged.
+- **Sound buffer.** `spu_spu2` builds it at `0xe0000000`, now the address of the SPUs. Two constants (`0x92a0`, `0x9598`)
+  change to `0xf0000000`, and the table turns that into `0xa0400000`.
 
-Open: where the stubs go in each local store. Areas that are zero in the image can be buffers at run time, so an area
-counts as free only after its use is understood. The lists and the addresses of other SPUs also need a look.
+| Program | Stubs | Where in the local store | Why that place is free (read) |
+|---|---|---|---|
+| `spu_iop` | 118 | `0x3ce00..0x3e500` | behind the last variable; the stack comes down from the top, the deepest call chain found needs 448 bytes |
+| `spu_spu2` | 140 | `0x38400..0x39ea0` | the program itself checks that it ends below `0x3f000` and leaves the rest to the stack |
+| `spu_eedma` | 75 | `0x19000..0x19e70` | zero padding in front of an aligned buffer |
+| `spu_vu1` | 13 | `0xac00..0xaf10` | zero padding in front of an aligned buffer |
+| graphics front end | 68 | `0x26c00..0x27920` | behind the program and its stack; nothing refers to it |
+| graphics back end | 32 | `0x10a00..0x11060` | between the last table and an aligned buffer |
+| `spu_ipu` | 47 | `0x3a300..0x3ac30` | behind the program; nothing refers to it |
 
-Each entry moves a whole 256 MiB range, so every target needs its own range that starts at offset 0. The sound buffer at
-`0xa0400000` breaks that rule and has to move. SPU programs that use addresses of other SPUs also need the new distance of
-`0x100000`.
+An address that is computed at run time could still reach one of these places. The first runs should compare the stubs with
+the original image.
+
+The programs that grow move to a new segment at `0x1be0000` (0.92 MiB), and the emulator's pointer table follows. The
+old copies stay in the data segment for now.
+
+Still open:
+- The new places of RSX memory, the VU1 ring (`0xc_00000000`), `0x16_00000000`, `0x17_00000000` and the trace. The tool
+  prints the table words to fill in. Until then such a transfer goes to `0xf0000000`, where it stops with an error.
+- EE DMA to VU0 memory (`0x40_01004000`): four 4 KiB mirrors, which a process cannot map. It stops with an error too.
+- Whether the main CPU hands an SPU an address that `ps2window.py` has already moved.
 
 ## Video memory
 

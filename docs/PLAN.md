@@ -34,7 +34,8 @@ accesses. See obstacle 1 in FEASIBILITY.md.
 - Each SPU used its own address map, which a process cannot set up (see [CALLS.md](CALLS.md), "Address map of each SPU").
 - `test4_spumap`: plain transfers work on 5 raw SPUs. Setting the maps through the kernel powered off the console
   (2027-01-01), so that way is dropped.
-- Next: patch the transfer addresses in the SPU programs, then the scheduler and the new start function.
+- `tools/spudma.py` translates the transfer addresses inside the SPU programs. Checked on the PC, not run.
+- Next: the scheduler and the new start function.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
