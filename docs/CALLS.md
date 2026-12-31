@@ -95,14 +95,13 @@ same address means different memory on each SPU:
 
 All of them see the other SPUs at `0x40000000`; most see `0x17_00000000` at `0xd0000000`.
 
-GameOS gives raw SPUs the map of the process, the same for all. Two ways out:
+GameOS gives raw SPUs the map of the process, the same for all. Of two ways out, the first is the plan:
 
 - Patch the SPU programs: they contain 504 writes of a transfer address, and some transfers use lists.
-- Write the seven maps into the SPUs' segment registers from the kernel. This is the plan. It needs custom firmware and a
-  small payload that lives in memory only. In LV2 4.93 the object of raw SPU `n` is
+- Write the seven maps into the SPUs' segment registers from the kernel. In LV2 4.93 the object of raw SPU `n` is
   `*(*(0x8000000000349010) + 0x21d8 + 8n)`, its first word points to the SPU object, and `0x35ec0` writes one segment
   entry at `*(SPU object + 0xa8) + 0x61108/0x61118/0x61110` (index, segment, address). The path to the registers is
-  measured. The first try to use them powered off the console, cause not known yet (see `test4_spumap`).
+  measured. The first try to use them powered off the console (see `test4_spumap`), so this is dropped.
 
 Each entry moves a whole 256 MiB range, so every target needs its own range that starts at offset 0. The sound buffer at
 `0xa0400000` breaks that rule and has to move. SPU programs that use addresses of other SPUs also need the new distance of
