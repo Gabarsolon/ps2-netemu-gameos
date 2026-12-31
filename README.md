@@ -6,7 +6,7 @@ Today, starting a PS2 game shuts GameOS down and gives the whole console to the 
 `ps2_netemu` that the XMB starts as a normal process, so GameOS, the PS button, networking and plugins
 stay alive while the game runs.
 
-**Status: analysis only. Nothing here runs on a console yet.**
+**Status: analysis, plus one test app that has run on a console. There is no port yet.**
 
 - [docs/FEASIBILITY.md](docs/FEASIBILITY.md): what the emulator needs, what GameOS offers, effect on speed
 - [docs/PLAN.md](docs/PLAN.md): the design and the tests that decide whether it can work
@@ -19,6 +19,7 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 |---|---|
 | `tools/selfinfo.py <self>` | whether a SELF is a GameOS process or its own guest |
 | `tools/memmap.py <elf>` | the emulator's built-in memory map and total memory need |
+| `tools/highaddr.py <elf>` | where the code builds addresses above 4 GiB |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |
 | `tools/privscan.py <elf>` | instructions a GameOS process may not execute |
 
