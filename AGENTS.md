@@ -19,6 +19,8 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
   when measured on the console.
 - `tools/highaddr.py` misses constants that pass through memory, calls or generated code. Check a site in the
   disassembly before patching.
+- When a website refuses access (403, login, bot check), give the user the full links and say what each is needed
+  for. They paste the text.
 
 ## Files
 - Decrypted emulator: `../ps2-disc-boot/elf/ps2_netemu_original.elf`.

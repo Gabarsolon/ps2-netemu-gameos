@@ -44,7 +44,7 @@ Most of them are made once, by the start function `0x17324`. A new start functio
 | Memory and address space | 0, 1, 2, 7, 69, 73, 74, 95, 97, 98 | drop: the program loader and LV2 do this |
 | Performance counters | 140 to 157 | drop |
 | Files on a development host (inferred from the arguments: a path and a buffer) | 124, 125, 126, 136 | drop |
-| Interrupts | 18, 26, 27, 28, 120, 197 | event queues; 26 is not understood yet |
+| Interrupts | 18, 26, 27, 28, 120, 197 | event queues; 26 reads the 256-bit map of pending interrupts (one use, `0x4c750`: takes 0, returns four words) |
 | SPUs | 57, 61, 66, 67, 78, 207 | raw SPU calls 150 to 163 |
 | Graphics | 15, 116, 118, 210, 212, 214, 217, 221, 225, 227, 228 | calls 668 to 677 |
 | Disc, hard disk, USB | 170 to 172, 174 to 179, 245, 246, 248, 249 | storage and USB calls; files instead of its own file system |
@@ -73,6 +73,19 @@ while the video decoder works.
 `ps1_netemu` asks for 6 SPUs, 5 of them raw (call 169 at `0xb3ad0`), and the kernel only accepts fewer raw SPUs than SPUs.
 Two problems remain: one role has to run as a normal SPU thread, and video needs a seventh place. The second one could
 share an SPU with a role that is idle during video.
+
+**A seventh SPU in GameOS (not tried yet).** Read in the 4.93 kernel: call 169 (`0x4ade0`) accepts 7 SPUs instead of 6
+when the process has a system permission. The kernel's live counts on the console are 6 normal SPUs plus 1 extra
+(measured, read only). The same check would then allow 6 raw SPUs; `0x38328` has more conditions. The permission
+probably comes from the capability flags set when the SELF is signed (assumed).
+
+The extra SPU is the one the system uses for its security services. The PS3 developer wiki says that Linux can use it
+too (`spu_base.enumerate_shared=1`), and that most of those services stop working meanwhile. Decrypting or starting
+programs may therefore fail while the emulator holds it, so load everything first and give it back on exit.
+
+**The eighth SPU is ruled out.** Forum reports conflict on whether it can be switched on, but Linux still saw 7 after
+the setting was changed, and a chip that marks it as defective ignores the setting. The setting is in the system
+controller's EEPROM, and developers there warn that writing it can brick the console. Do not write it.
 
 **New addresses.** The code reaches the SPUs at `0x40000000 + n * 0x80000`, inside the new PS2 window. GameOS puts raw
 SPUs at `0xe0000000 + n * 0x100000`, with the same layout inside. At least 165 places in 79 functions need the change. The
