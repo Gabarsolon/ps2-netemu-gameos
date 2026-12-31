@@ -26,24 +26,72 @@ SPUs, GPU and disk, and all of that must come from GameOS instead.
 
 ## Obstacles
 
-### 1. Addresses above 4 GiB
-PS2 memory is mapped at high addresses: `ee_ram` at `0x1_00000000`, `ee_jit_code` at `0xd_00000000`,
-`eeram_jit_lut` at `0xe_00000000`, and so on. A GameOS process normally gets only the lower 4 GiB (assumed).
-Either the kernel gives this process extra segments, or every place that builds these addresses,
-including the recompiler's output, has to change.
+### 1. Addresses
+The names in `tools/memmap.py` belong to **virtual** addresses. Programs use **effective** addresses, and the
+emulator connects the two with a segment map (read: table at `0x934238`, 35 records, loaded by the loop at
+`0x17ed8`; two more segments follow at `0x17efc`). `tools/highaddr.py` prints it. In effective addresses:
+
+| What | Effective address | Reachable by a process? |
+|---|---|---|
+| Emulator image | `0..0x3175478` | from `0x10000` up; the main code starts at `0x16000` |
+| EE code cache | `0x10000000`, 48 MiB | below 4 GiB, but see "Generated code" |
+| EE block lookup tables | `0x20000000`, 32 MiB, and `0x2fc00000`, 4 MiB | below 4 GiB |
+| PS2 main processor (EE) address space | `0x2_00000000..0x2_ffffffff` | no |
+| PS2 I/O processor (IOP) address space | `0x4_00000000`, registers at `0x4_a0000000` and `0x4_b0000000` | only the first 512 MiB |
+| SPU2 memory, sound buffer | `0x6_00000000`, `0x8_00000000` | no |
+| Scratch area at the very top ("negmem") | last 64 KiB before 2^64 | no |
+
+**EE window.** The whole 32-bit PS2 address space is laid out flat, so cached, uncached and kernel mirrors of the
+same memory are separate segments with the same backing. The fixed code builds these addresses in 326 places.
+
+**What the recompiler emits (read).** Each PowerPC instruction has its own small encoder function, for example
+`lwbrx` at `0x1b33d0`. A PS2 `LW` (`0x1491b0`) becomes:
+
+```
+addi   t, rs, imm
+rldicl t, t, 0, 32      clear the upper half
+lwbrx  rt, t, r0        r0 = 0x2_00000000
+```
+
+The decompiled code shows 21 functions that emit accesses with base `r0`, and 10 with base `r1` for the IOP.
+This is a lower bound. The handlers checked emit the `rldicl` as its own step. An `rlwinm` with a mask could take
+its place at no cost in instructions, which would bring the access below 4 GiB.
+
+One mask is not enough, though: scratchpad `0x70000000` and RAM mirror `0x30000000` both become `0x10000000` with a
+512 MiB mask, which is where the hardware registers are. This has to be solved with another layout, an extra
+instruction, or a kernel change.
+
+**Fixed addresses.** 3055 loads and stores in the main code use an address just below zero without a base register,
+such as `std r5,-0x66b8(0)`, and 195 use `0..0x7fff`. A process can map neither. Each needs a patch, a kernel
+change, or replacement together with the function around it.
 
 ### 2. Memory
 The image and the fixed objects need 220.8 MiB, before USB, disk and stack buffers. A GameOS game process
-gets 213 MiB (measured, see below). That is at least 7.8 MiB too much. Candidates to shrink are the 48 MiB EE code
-cache, and the USB and disk buffers that GameOS would make unnecessary.
+gets 213 MiB (measured, see below). That is at least 7.8 MiB too much. Candidates (sizes read, effect not tested):
+
+| Part | Size | Idea |
+|---|---|---|
+| EE code cache | 48 MiB | the main block heap is 31.5 MiB of it; its limits are constants near `0x182eb0`, `0x183064` and `0x2effc` |
+| EE block lookup table | 32 MiB | one 32-bit entry for each instruction in PS2 RAM; smaller only with a different lookup |
+| Uninitialised data | 38.3 MiB | includes buffers for USB and disk that GameOS makes unnecessary; not yet identified |
+| `SGSXdr` | 23 MiB | purpose not known |
+
+A code cache of 32 MiB instead of 48 would cover the known shortage.
 
 ### 3. SPUs
 It creates 7, while GameOS gives a process 6 (assumed). Eight logical roles are already spread over the seven
 SPUs, with two sharing one, so sharing more may be possible. Which roles can share is unknown.
 
 ### 4. Memory faults
-The emulator has its own handlers for memory exceptions. If it relies on faults to catch PS2 hardware register
-access, those faults must reach its handler quickly. This has not been traced yet.
+The recompiler relies on them (read). An access to a hardware register faults, and `0x2efcc` replaces that
+instruction in the code cache with a call to a handler. The handler can later put a normal access back
+(`0x2e6bc`, `0x2ec58`). So most faults should happen once for each instruction, and their speed matters less than feared.
+A process still needs a way to receive the fault, change the code and continue.
+
+### 5. Generated code
+GameOS lets an application run generated code only from its text segment, according to the notes of the ps3-dosbox
+project; heap and data memory crash. The code cache would have to be part of the SELF's text segment. The patched
+calls use absolute addresses below 32 MiB, so the handlers must stay at low addresses, which fits an image kept in place.
 
 ## Speed
 
@@ -51,14 +99,15 @@ Some loss is likely. The size is unknown until it is measured.
 
 | Part | Expected effect |
 |---|---|
-| Recompiled EE code | none, if the high addresses stay as they are |
+| Recompiled EE code | none to small, see below |
 | 6 SPUs instead of 7 | probably the largest loss, worst in games that already struggle |
 | Smaller code cache | stutter when a game refills it |
 | Faults and interrupts through GameOS | small to large, depending on how often they happen |
 | XMB and plugins in the background | small |
 | GPU work | little change, since the GPU does the same drawing |
 
-Rewriting the recompiler for 32-bit addresses would add work to memory accesses, so it is the slower choice.
+Moving the EE window below 4 GiB does not have to slow down memory accesses, because the address clean-up that is
+already emitted can do the masking. That holds only if the overlap described in obstacle 1 can be solved.
 
 ## Confirmed from the LV2 kernel (4.93 CEX, read-only analysis 2026-12-31)
 
@@ -71,12 +120,12 @@ The kernel decides a process's reachable addresses in two places, and both shut 
 - **Explicit maps.** `sys_mmapper_allocate_address` and `sys_mmapper_map_shared_memory` pass user addresses as
   32-bit values, so an ordinary process cannot ask for a range above 4 GiB with them.
 
-Of the emulator's map, only `iop_ram` at `0x4_00000000` falls in an accepted window. `ee_ram`, `ee_jit_code`,
-`eeram_jit_lut` and the `/dev/zero` and DMA aliases do not.
+Of the emulator's effective addresses, the lower part of the IOP window at `0x4_00000000` is the only high range that
+is accepted. The EE window, SPU2 memory and the scratch area at the top are not.
 
 **So the emulator's current memory map cannot be used by an unmodified GameOS process.** Two routes remain:
-change what the kernel accepts, or move the map below 4 GiB and patch the code that builds these addresses,
-including the recompiler. This comes from reading the kernel; no address above 4 GiB was tried on a console.
+change what the kernel accepts, or move the high windows below 4 GiB and patch the code and the recompiler.
+This comes from reading the kernel; no address above 4 GiB was tried on a console.
 
 ## Measured on the console (2026-12-31, CECH-25xx, 4.93 CEX, Cobra 8.5)
 

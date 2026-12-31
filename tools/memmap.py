@@ -9,7 +9,7 @@ import sys
 
 TABLE = 0x930FE8      # 36 records of 0x30 bytes
 RECORDS = 36
-APP_LIMIT = 213 << 20  # usual main memory for a GameOS game process; not measured here
+APP_LIMIT = 213 << 20  # main memory of a GameOS process, measured with test1_highmem
 
 
 def main():
@@ -33,7 +33,7 @@ def main():
         return struct.unpack(">Q", read(va, 8))[0]
 
     backing = {}
-    print("%-16s %-18s %-10s %s" % ("name", "effective address", "size", "backing"))
+    print("%-16s %-18s %-10s %s" % ("name", "virtual address", "size", "backing"))
     for i in range(RECORDS):
         rec = TABLE + i * 0x30
         name = read(u64(rec), 32).split(b"\0")[0].decode("latin1")

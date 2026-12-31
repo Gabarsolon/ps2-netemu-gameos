@@ -9,12 +9,17 @@
 4. **Small LV2 payload (needs CFW).** Only for what a process cannot do: segments above 4 GiB and fast delivery of
    memory faults.
 
-Alternative without a payload: move everything below 4 GiB and patch the recompiler. More patches, slower code.
+Alternative without a payload: move the high windows below 4 GiB and patch the recompiler's encoders. The code
+cache and lookup tables are already below 4 GiB. Open problems: a layout for the EE window, and 3250 fixed-address
+accesses. See obstacle 1 in FEASIBILITY.md.
 
 ## Status (2026-12-31)
 - Test 1: not run. Reading the kernel shows an unmodified one refuses these addresses (see FEASIBILITY.md).
 - Test 2: main memory measured, 213 MiB. Video memory is still open.
-- The alternative without a payload has enough address space: 1.75 GiB is free below 4 GiB.
+- 1.75 GiB of addresses is free below 4 GiB. That is less than the 4 GiB the EE window spans today.
+- Next, on the PC: which PS2 address ranges games and the BIOS really use, and a layout for them below 4 GiB.
+- Next, on the PC: which of the fixed-address accesses remain once the emulator's own kernel and interrupt code are
+  replaced.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.

@@ -6,6 +6,9 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
 
 ## Terms
 - **LV1**: the hypervisor. **LV2**: the GameOS kernel. **GameOS**: LV2 plus the XMB and everything above it.
+- **Effective address**: what an instruction uses. **Virtual address**: what the emulator's segment map turns it
+  into, and what `tools/memmap.py` lists. Say which one you mean.
+- **EE** / **IOP**: the PS2's main and I/O processors.
 - **Guest**: a SELF of type 3 that runs in place of LV2. `ps2_netemu` is one today.
 - **Process**: a SELF of type 4 that runs on LV2. This is the target.
 
@@ -14,13 +17,15 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
 - All emulator addresses are for the build named at the top of FEASIBILITY.md. Kernel addresses are 4.93 CEX.
 - RPCS3 reimplements LV2, so it can show that a test program starts. Memory limits and address ranges count only
   when measured on the console.
-- `tools/highaddr.py` misses constants that pass through memory, calls or generated code. Its data column also
-  counts pairs of 32-bit values that happen to look like an address. Check a site in the disassembly before patching.
+- `tools/highaddr.py` misses constants that pass through memory, calls or generated code. Check a site in the
+  disassembly before patching.
 
 ## Files
 - Decrypted emulator: `../ps2-disc-boot/elf/ps2_netemu_original.elf`.
 - `local/` (ignored by git) holds the kernel dump, the Ghidra projects and `live.py`, which reads LV2 memory
-  through webMAN. Use `pyghidra` for disassembly and decompiling.
+  through webMAN. `ne_dump2.py` decompiles
+  the whole emulator into `ne/` in about a minute, and `q.py` searches the result. Run them with `python -I`,
+  because `local/dis.py` hides a standard module.
 - Commit only our own code and notes. Sony files, dumps, decompiled output and console details (address, IDs)
   stay in `local/`.
 - `../ps2-netemu-disc` is off limits by the user's order, its `AGENTS.md` included. The exceptions are `tools/`,

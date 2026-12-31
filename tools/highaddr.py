@@ -1,19 +1,19 @@
-"""Find where ps2_netemu builds addresses at or above 4 GiB that belong to its guest memory map.
+"""List ps2_netemu's segment map and where its code builds addresses at or above 4 GiB.
 
-Usage: python highaddr.py <decrypted ps2_netemu.elf> [region name]
+Usage: python highaddr.py <decrypted ps2_netemu.elf> [segment name]
 
 Follows constants through straight-line code (li, lis, addi, addis, ori, oris, rldicr, rldicl, rldimi, mr,
-or, add) and also lists 8-byte values in the data segments. It does not follow constants through memory,
-calls or joins, and it does not see addresses the recompiler puts into the code it generates.
-Give a region name to list every site of that region.
+or, add). It does not follow them through memory, calls or joins, and it does not see addresses in the code
+the recompiler generates. Also counts loads and stores that use a fixed address without a base register.
+Give a segment name to list its sites. Table addresses are for the build named in docs/FEASIBILITY.md.
 """
 import collections
 import struct
 import sys
 
-TABLE, RECORDS = 0x930FE8, 36
+SEGMAP, SEGMENTS = 0x934238, 35
 M64 = (1 << 64) - 1
-KERNEL_END = 0x16000
+KERNEL_END, CODE_END = 0x16000, 0x2903B4
 
 
 def load(path):
@@ -38,15 +38,13 @@ def reader(segs):
     return read
 
 
-def regions(read):
+def segments(read):
+    """The emulator's segment map: effective address, virtual address, name. A segment is 256 MiB."""
     out = []
-    for i in range(RECORDS):
-        rec = TABLE + i * 0x30
-        name_at, ea, obj = struct.unpack(">QQQ", read(rec, 24))
-        size = struct.unpack(">I", read(obj + 0x10, 4))[0]
-        if ea != 0xFFFFFF00000000 and ea >= 1 << 32:
-            out.append((ea, ea + size, read(name_at, 32).split(b"\0")[0].decode("latin1")))
-    return sorted(out)
+    for i in range(SEGMENTS):
+        name_at, ea, va = struct.unpack(">QQQ", read(SEGMAP + i * 0x20, 24))
+        out.append((ea, va, read(name_at, 24).split(b"\0")[0].decode("latin1")))
+    return out
 
 
 def s16(v):
@@ -112,40 +110,40 @@ def scan(words, base):
                     yield base + i * 4, val
 
 
+def fixed(words, base):
+    """Yield (address, displacement) for D-form loads and stores with no base register."""
+    for i, w in enumerate(words):
+        op = w >> 26
+        if (32 <= op <= 55 or op in (58, 62)) and w >> 16 & 31 == 0:
+            disp = s16(w & (0xFFFC if op in (58, 62) else 0xFFFF))
+            yield base + i * 4, disp
+
+
 def main():
     segs = load(sys.argv[1])
     want = sys.argv[2] if len(sys.argv) > 2 else None
-    table = regions(reader(segs))
-
-    def find(v):
-        for lo, hi, name in table:
-            if lo <= v < hi:
-                return name
-        return None
-
-    code, data = collections.defaultdict(list), collections.defaultdict(list)
+    table = segments(reader(segs))
+    found, below, low = collections.defaultdict(list), 0, 0
     for base, blob, execute in segs:
-        if execute:
-            words = struct.unpack(">%dI" % (len(blob) // 4), blob[:len(blob) // 4 * 4])
-            for at, val in scan(words, base):
-                name = find(val)
-                if name:
-                    code[name].append((at, val))
-        else:
-            for k, (val,) in enumerate(struct.iter_unpack(">Q", blob[:len(blob) // 8 * 8])):
-                at = base + k * 8
-                name = find(val) if val >> 32 else None
-                if name and not TABLE <= at < TABLE + RECORDS * 0x30:
-                    data[name].append((at, val))
-    print("%-16s %-14s %6s %6s %6s" % ("region", "start", "code", "kernel", "data"))
-    for lo, _hi, name in table:
-        c = code[name]
-        print("%-16s %#-14x %6d %6d %6d" % (name, lo, sum(a >= KERNEL_END for a, _ in c),
-                                            sum(a < KERNEL_END for a, _ in c), len(data[name])))
+        if not execute:
+            continue
+        words = struct.unpack(">%dI" % (len(blob) // 4), blob[:len(blob) // 4 * 4])
+        for at, val in scan(words, base):
+            for ea, _va, name in table:
+                if ea >> 28 == val >> 28 and ea >= 1 << 32:
+                    found[name].append((at, val))
+                    break
+        for at, disp in fixed(words, base):
+            if KERNEL_END <= at < CODE_END:
+                below += disp < 0
+                low += disp >= 0
+    print("%-12s %-16s %-14s %s" % ("segment", "effective", "virtual", "code sites"))
+    for ea, va, name in table:
+        print("%-12s %#-16x %#-14x %s" % (name, ea, va, len(found[name]) if ea >= 1 << 32 else "-"))
+    print("fixed addresses in the main code: %d below zero, %d at 0..0x7fff" % (below, low))
     if want:
-        for title, found in (("code", code[want]), ("data", data[want])):
-            for at, val in found:
-                print("%s %#x -> %#x" % (title, at, val))
+        for at, val in found[want]:
+            print("%#x -> %#x" % (at, val))
 
 
 if __name__ == "__main__":
