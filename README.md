@@ -23,6 +23,8 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/eeaddr.py <file>` | which PS2 addresses a game or BIOS uses |
 | `tools/fixedaddr.py <elf>` | which base register each fixed-address access could use |
 | `tools/rebase.py <elf> <output>` | moves the fixed addresses to where a process can have them; the output does not run yet |
+| `tools/ps2window.py <rebased elf> <output>` | moves the PS2 address spaces below 4 GiB; the output does not run yet |
+| `tools/lockstep.py <original elf> <patched elf>` | where the patched code behaves differently from the original |
 | `tools/window.py` | whether the PS2 address space fits in a smaller window |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |
 | `tools/privscan.py <elf>` | instructions a GameOS process may not execute |

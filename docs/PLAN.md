@@ -22,8 +22,9 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   console (`test2_window`, all stages).
 - `tools/rebase.py` moves the fixed addresses behind the emulator's data and takes `r12` out of the recompilers' pools
   (see FEASIBILITY.md). Its output passes its own checks on the PC. It has not run anywhere.
-- Next, on the PC: make generated code use the 2 GiB window for PS2 addresses, then move the code cache into the text
-  segment.
+- `tools/ps2window.py` moves the PS2 address spaces into the 2 GiB window, in C code and in what the recompiler emits.
+  `tools/lockstep.py` compares the result with the original. It has not run anywhere either.
+- Next, on the PC: move the code cache into the text segment.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.

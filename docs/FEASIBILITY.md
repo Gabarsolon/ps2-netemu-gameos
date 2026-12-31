@@ -73,6 +73,49 @@ four BIOS versions and eight games. It only sees addresses that are constants in
 `0xb0001000`, which rules out 30 bits. Two things are open: whether anything needs the first MiB at `0x30000000` or
 kernel-view registers at `0xb1000000`, and what a stray access to the unused parts of the window should do.
 
+**Moving to that window.** `tools/ps2window.py` takes the output of `rebase.py` and changes the code to this map
+(checked on the PC, not run):
+
+| Space | Old address | New address | Address bits kept |
+|---|---|---|---|
+| EE | `0x2_00000000` | `0x40000000..0xbfffffff` | 31 |
+| EE scratchpad, inside it | `0x2_70000000` | `0xb0000000` | offset only |
+| IOP | `0x4_00000000` | `0x80000000..0x9fffffff` | 29 |
+| SPU2 memory | `0x6_00000000` | `0xa0000000` | |
+| Sound buffer | `0x8_00000000` | `0xa0400000` | |
+
+The last three sit in EE addresses `0x40000000..0x6fffffff`, where the PS2 has nothing. A game that goes there by
+mistake would reach them instead of causing a fault.
+
+What changes (counts from its output):
+
+- Generated code: 26 places in the recompiler that emit the clean-up in front of a PS2 access now keep 31 bits. The
+  generated access gets no extra instruction.
+- C code: 268 places that build a base, and the accesses that use them. `or` becomes `add`, because the address bits can
+  now overlap the base.
+- Hardware registers: the handlers expect addresses like `0xb0003000`. With 31 bits that arrives as `0x30003000`, so
+  the top bit is put back first.
+- Where a pointer is turned back into a PS2 address (the IOP's USB lists, DMA address registers), the new base is taken
+  off.
+- 8 fixed-address accesses with a small index register, which `fixedaddr.py` does not see and `rebase.py` left as they were.
+
+`tools/lockstep.py` checks both patchers together. It runs the original and the patched code side by side along random
+paths with random data, and compares every load, store, compare and call. It executed 4179 of the 4270 changed
+instructions. It reports 70 differences. The ones examined come from random values the emulator would not
+produce, or are meant to be there. It found mistakes while the patch was written, for example DMA addresses written back with the base
+still in them.
+
+What this does not prove:
+
+- Of the 91 instructions it did not reach, 21 belong to the window change and were compared by eye. The others come from
+  `rebase.py` and have only its own check.
+- Emitted code was judged by the arguments given to the encoders. No generated code has been looked at yet.
+- Data that SPU programs use was not checked. They may build the old addresses themselves.
+- Code that belongs to the emulator's own kernel still uses the old addresses. It has to be replaced anyway.
+- The data memory of the vector unit at `0x30000000` appears four times, 4 KiB apart. Whether a process can map that is
+  open.
+- The IOP's cache control register `0xfffe0130` arrives as `0x1ffe0130`. Its handler has to know.
+
 **Fixed addresses.** 3055 loads and stores in the main code use an address just below zero without a base register,
 such as `std r5,-0x66b8(0)`, and 195 use `0..0x7fff`. A process can map neither. `tools/rebase.py` moves both areas to
 `0x74e930..0x758000`, which the image leaves empty, and gives each access a base register (checked on the PC, not run):
@@ -101,7 +144,8 @@ What the patcher changes (counts from its output):
 - 14 encoders and 49 calls that emit `li` now make generated code use `r12`. Vector loads and stores get their address
   either that way or from the moved pointers.
 
-The patcher then reads its output back. It checks that no fixed access is left except the 75, that each changed one is
+The patcher then reads its output back. It checks that no fixed access without a base register is left except the 75
+(8 more use a small index register; `ps2window.py` moves those), that each changed one is
 the same instruction reaching the moved address, and that its base register is set on every path the tool can follow.
 What this does not prove:
 
