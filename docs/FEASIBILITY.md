@@ -74,8 +74,32 @@ four BIOS versions and eight games. It only sees addresses that are constants in
 kernel-view registers at `0xb1000000`, and what a stray access to the unused parts of the window should do.
 
 **Fixed addresses.** 3055 loads and stores in the main code use an address just below zero without a base register,
-such as `std r5,-0x66b8(0)`, and 195 use `0..0x7fff`. A process can map neither. Each needs a patch, a kernel
-change, or replacement together with the function around it.
+such as `std r5,-0x66b8(0)`, and 195 use `0..0x7fff`. A process can map neither. Both areas are 32 KiB, so together
+they fit in 64 KiB of `0x74e930..0x800000`, which the image leaves empty (read). With address 0 moved to `0x758000`,
+an access only needs a base register, and stays one instruction. `tools/fixedaddr.py` looks for one (read, not
+tested):
+
+| Accesses | Base |
+|---|---|
+| 519 | `r2`, which holds the TOC `0x751280` in C code and is close enough |
+| 2239 | `r12`, in generated code and in the stubs it calls |
+| 372 | `r12` as well, in 25 stubs that restore registers after C code. They need one `addi r12,r2,0x6d80` first, and have room for it because they no longer load `r12` |
+| 89 | open: hand-written code at `0x186780..0x187c40` |
+| 31 | none needed: a write to address 0 that stops the emulator after a failed check |
+
+For 686 of the accesses the state of the registers is a guess from the surrounding function. Another 161 places build
+such an address with `li`, which becomes `addi` with the same base.
+
+`r12` is free for this only after two changes in the recompilers (read):
+
+- It has to leave their register pools: `r1..r12` for the EE and IOP (filled at `0x1e0df8`, reset at `0x1e18e8`),
+  `r3..r12` for VU0 (`0x1ac104`, `0x1ac770`). No emitter names `r12` directly. The other registers are taken: in EE code
+  `r0` is the base of PS2 memory, `r13` counts cycles, `r14` is the program counter, `r15` the address of a hardware
+  access, and `r16..r31` appear to hold PS2 registers permanently. One register less in the pool costs some speed; how
+  much is not known.
+- The code they generate uses fixed addresses too. For normal loads and stores this is a patch in 14 encoder
+  functions, which get base 0 passed in. About 200 places that emit vector loads and stores without a base have to be
+  checked one by one.
 
 ### 2. Memory
 The image and the fixed objects need 220.8 MiB, before USB, disk and stack buffers. A GameOS game process

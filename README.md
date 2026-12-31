@@ -21,6 +21,7 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/memmap.py <elf>` | the emulator's built-in memory map and total memory need |
 | `tools/highaddr.py <elf>` | where the code builds addresses above 4 GiB |
 | `tools/eeaddr.py <file>` | which PS2 addresses a game or BIOS uses |
+| `tools/fixedaddr.py <elf>` | which base register each fixed-address access could use |
 | `tools/window.py` | whether the PS2 address space fits in a smaller window |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |
 | `tools/privscan.py <elf>` | instructions a GameOS process may not execute |

@@ -20,8 +20,10 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   addresses works on the console.
 - The window at `0x40000000`, fault reporting and rewriting the faulting instruction all work in a process on the
   console (`test2_window`, all stages).
-- Next, on the PC: which of the fixed-address accesses remain once the emulator's own kernel and interrupt code are
-  replaced.
+- The fixed addresses can move behind the emulator's data. All but 89 of the 3250 accesses have a base register for
+  it, if `r12` is taken out of the recompilers' pools (see FEASIBILITY.md).
+- Next, on the PC: a patcher that rewrites these accesses, checked by comparing the disassembly before and after. Then
+  the 89 by hand, and the vector accesses in generated code.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
