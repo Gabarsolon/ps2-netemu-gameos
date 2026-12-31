@@ -1,0 +1,32 @@
+# Plan
+
+## Design
+1. **Process shell.** A type 4 SELF started by the XMB like `ps1_netemu`. It gets memory, SPUs, the GPU
+   context, pad, sound and files through normal GameOS calls.
+2. **Emulator image.** The main code of the user's own `ps2_netemu`, loaded by the shell and patched in memory.
+   Its small kernel is not run.
+3. **Call layer.** Replaces the kernel calls and the LV1 calls with GameOS equivalents.
+4. **Small LV2 payload (needs CFW).** Only for what a process cannot do: segments above 4 GiB and fast delivery of
+   memory faults.
+
+Alternative without a payload: move everything below 4 GiB and patch the recompiler. More patches, slower code.
+
+## Go / no-go tests
+Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
+
+| # | Question | Pass |
+|---|---|---|
+| 1 | Can a payload map memory at `0x1_00000000` in a GameOS process, and does it survive thread switches? | reads and writes stay correct for 10 minutes on both PPU threads, and the XMB still opens |
+| 2 | How much main and video memory does a process started like `ps1_netemu` get? | main memory covers the need after trimming, video memory is 248 MiB or the need can be cut |
+| 3 | How long does a memory fault take to reach a handler and return? | time is known and compared with how often the emulator faults |
+| 4 | Is a seventh SPU available? If not, which roles can share? | 7 SPUs, or a working map for 6 |
+
+If test 1 fails, use the alternative design or stop.
+
+## After the tests
+1. Load the image and reach the emulator's main code with the call layer logging every request.
+2. PS2 BIOS code runs, with no picture.
+3. Picture through the GameOS GPU context.
+4. Sound, pad, memory cards, disc image.
+5. Leave the game and return to the XMB without a restart.
+6. Compare frame rates with the original on the same games.

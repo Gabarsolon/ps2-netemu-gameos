@@ -1,0 +1,25 @@
+# ps2-netemu-gameos
+
+Research: run the PS3's `ps2_netemu` under GameOS, the way `ps1_netemu` runs.
+
+Today, starting a PS2 game shuts GameOS down and gives the whole console to the emulator. The goal is a
+`ps2_netemu` that the XMB starts as a normal process, so GameOS, the PS button, networking and plugins
+stay alive while the game runs.
+
+**Status: analysis only. Nothing here runs on a console yet.**
+
+- [docs/FEASIBILITY.md](docs/FEASIBILITY.md): what the emulator needs, what GameOS offers, effect on speed
+- [docs/PLAN.md](docs/PLAN.md): the design and the tests that decide whether it can work
+
+## Tools
+
+Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
+
+| Script | Shows |
+|---|---|
+| `tools/selfinfo.py <self>` | whether a SELF is a GameOS process or its own guest |
+| `tools/memmap.py <elf>` | the emulator's built-in memory map and total memory need |
+| `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |
+| `tools/privscan.py <elf>` | instructions a GameOS process may not execute |
+
+No Sony files are included, and none may be committed.

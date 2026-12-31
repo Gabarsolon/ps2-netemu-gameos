@@ -1,0 +1,9 @@
+*.self
+*.elf
+*.sprx
+*.bin
+*.pup
+*.iso
+__pycache__/
+build/
+local/
