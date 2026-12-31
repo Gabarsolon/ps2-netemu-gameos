@@ -110,7 +110,8 @@ What this does not prove:
 - Of the 91 instructions it did not reach, 22 belong to the window change and were compared by eye. The others come from
   `rebase.py` and have only its own check.
 - Emitted code was judged by the arguments given to the encoders. No generated code has been looked at yet.
-- Data that SPU programs use was not checked. They may build the old addresses themselves.
+- SPU programs use their own address maps, which GameOS does not provide. See "Address map of each SPU" in
+  [CALLS.md](CALLS.md).
 - Code that belongs to the emulator's own kernel still uses the old addresses. It has to be replaced anyway.
 - The data memory of the vector unit is no longer mapped at `0x11004000` for the EE. Handlers do those accesses (see
   "VU0's data memory" below). An SPU transfer to that address would find no page.

@@ -17,6 +17,7 @@ import sys
 import fixedaddr as f
 import highaddr as h
 import ps2window as p
+import spuaddr
 from tables import NEW, OLD, ROM
 from vu0mem import BASE as VU0_NEW, OLD as VU0
 
@@ -45,6 +46,8 @@ def moved(v):
         return v - VU0 + VU0_NEW
     if (OLD <= v < OLD + 0x2000000 or OLD + ROM <= v < OLD + ROM + 0x400000):
         return v - OLD + NEW
+    if spuaddr.moved(v) is not None:
+        return spuaddr.moved(v)
     s = v - (1 << 64) if v >> 63 else v
     return f.moved(s)
 

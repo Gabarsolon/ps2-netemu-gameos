@@ -30,7 +30,9 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   emulator 16.4 MiB below what a process gets. Neither result has run anywhere.
 - All kernel and hypervisor calls are sorted in [CALLS.md](CALLS.md): 32 of 76 LV1 calls go away, the others have a GameOS
   counterpart.
-- Next, on the PC: move the SPU addresses, then write the scheduler and the new start function.
+- `tools/spuaddr.py` moves the main CPU's SPU addresses to `0xe0000000`. Checked on the PC, not run.
+- Each SPU used its own address map, which a process cannot set up (see [CALLS.md](CALLS.md), "Address map of each SPU").
+- Next: a kernel payload for the SPU maps, then the scheduler and the new start function.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.

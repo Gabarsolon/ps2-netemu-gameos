@@ -27,6 +27,7 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/tables.py <windowed elf> <output>` | moves the lookup tables next to the code caches; the output does not run yet |
 | `tools/vu0mem.py <elf from tables.py> <output>` | gives the vector unit's data memory a page a process can have; the output does not run yet |
 | `tools/ram.py <elf from vu0mem.py> <output>` | gives back 24 MiB of memory; the output does not run yet |
+| `tools/spuaddr.py <elf from ram.py> <output>` | moves the SPU addresses to where GameOS has raw SPUs; the output does not run yet |
 | `tools/lockstep.py <original elf> <patched elf>` | where the patched code behaves differently from the original |
 | `tools/window.py` | whether the PS2 address space fits in a smaller window |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |

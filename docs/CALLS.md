@@ -79,6 +79,34 @@ SPUs at `0xe0000000 + n * 0x100000`, with the same layout inside. At least 165 p
 privileged registers at `0x5006xxxx` (48 places in 10 functions, mostly the switch between roles 6 and 7) do not exist
 for a process.
 
+## Address map of each SPU
+
+`0x1128f0` gives every SPU its own segment table (tables at `0x20840`, pairs of SPU address and main CPU address), so the
+same address means different memory on each SPU:
+
+| SPU | `0x0` | `0x10000000` | other ranges |
+|---|---|---|---|
+| 0 `spu_iop` | IOP memory | IOP ROM and scratchpad | `0x2_00000000` EE memory, `0x80000000` `0x70000000`, `0x400_00000000` trace |
+| 1 `spu_spu2` | SPU2 memory | | `0xe0000000` sound buffer, `0x20000000` `0x19_00000000`, `0x30000000` `0x16_00000000`, `0xa0000000` `0x80000000` |
+| 2 `spu_vu1` | | | `0x1_00000000` `0xc_00000000` |
+| 3 `spu_eedma` | EE memory | `0x40_00000000` | `0x80000000` and `0x90000000` scratchpad, `0xb0000000` `0x19_00000000` |
+| 4 and 5, graphics | | | `0xb0000000` `0x19_00000000`, `0xa0000000` `0x80000000` |
+| 6 `spu_ipu` | EE memory | | `0x80000000` scratchpad, `0xb0000000` `0x19_00000000`, `0xa0000000` `0x80000000` |
+
+All of them see the other SPUs at `0x40000000`; most see `0x17_00000000` at `0xd0000000`.
+
+GameOS gives raw SPUs the map of the process, the same for all. Two ways out:
+
+- Patch the SPU programs: they contain 504 writes of a transfer address, and some transfers use lists.
+- Write the seven maps into the SPUs' segment registers from the kernel. This is the plan. It needs custom firmware and a
+  small payload that lives in memory only. In LV2 4.93 the object of raw SPU `n` is
+  `*(*(0x8000000000349010) + 0x21d8 + 8n)`, its first word points to the SPU object, and `0x35ec0` writes one segment
+  entry at `*(SPU object + 0xa8) + 0x61108/0x61118/0x61110` (index, segment, address). Nothing of this has run.
+
+Each entry moves a whole 256 MiB range, so every target needs its own range that starts at offset 0. The sound buffer at
+`0xa0400000` breaks that rule and has to move. SPU programs that use addresses of other SPUs also need the new distance of
+`0x100000`.
+
 ## Video memory
 
 The emulator allocates `0xf800000` bytes. `ps1_netemu` asks for up to `0xf900000` as a process (`0x12030`), so this should fit.
