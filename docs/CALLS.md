@@ -103,6 +103,23 @@ GameOS gives raw SPUs the map of the process, the same for all. Of two ways out,
   entry at `*(SPU object + 0xa8) + 0x61108/0x61118/0x61110` (index, segment, address). The path to the registers is
   measured. The first try to use them powered off the console (see `test4_spumap`), so this is dropped.
 
+Design for the patch (read from the programs, nothing written yet): every write of a transfer address (`wrch $ch18`)
+branches to its own stub, which looks up the new range by the top 4 bits of the address, writes it, and branches back.
+That is 6 instructions plus saving two registers.
+
+| Program | Address writes | Special cases |
+|---|---|---|
+| `spu_iop` | 118 | 8 writes of a fixed high address half (5 trace, 3 EE memory), 11 loaded from memory |
+| `spu_spu2` | 143 | 5 list transfers |
+| `spu_vu1` | 13 | high half 1 in two places; uses SPU interrupts, so a stub must survive one |
+| `spu_eedma` | 75 | |
+| graphics front end | 76 | 8 list transfers, 6 more transfers with a command not identified |
+| graphics back end | 32 | 2 transfers with a command not identified |
+| `spu_ipu` | 47 | |
+
+Open: where the stubs go in each local store. Areas that are zero in the image can be buffers at run time, so an area
+counts as free only after its use is understood. The lists and the addresses of other SPUs also need a look.
+
 Each entry moves a whole 256 MiB range, so every target needs its own range that starts at offset 0. The sound buffer at
 `0xa0400000` breaks that rule and has to move. SPU programs that use addresses of other SPUs also need the new distance of
 `0x100000`.
