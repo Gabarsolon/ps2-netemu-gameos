@@ -74,14 +74,18 @@ while the video decoder works.
 Two problems remain: one role has to run as a normal SPU thread, and video needs a seventh place. The second one could
 share an SPU with a role that is idle during video.
 
-**A seventh SPU in GameOS (not tried yet).** Read in the 4.93 kernel: call 169 (`0x4ade0`) accepts 7 SPUs instead of 6
-when the process has a system permission. The kernel's live counts on the console are 6 normal SPUs plus 1 extra
-(measured, read only). The same check would then allow 6 raw SPUs; `0x38328` has more conditions. The permission
-probably comes from the capability flags set when the SELF is signed (assumed).
+**A seventh SPU in GameOS exists, but not for raw SPUs.** Read in the 4.93 kernel, with the counts read from the console:
+- There are 6 normal SPUs plus 1 extra. Call 169 (`0x4ade0`) accepts 7 when the process has a system permission.
+- The code that hands them out (`0x38328`) adds the extra SPU only when more than 6 are asked for as normal SPU threads,
+  and takes it away again when fewer are. Raw SPUs come only from the 6 normal ones, so asking for 7 with any raw SPU is
+  accepted but leaves one raw SPU missing. The choice is 7 normal threads, or 6 in total as soon as one is raw.
+- The emulator's main CPU code reaches into the SPUs directly, which needs raw SPUs. So the seventh does not help, unless
+  the kernel is patched.
+- The extra SPU also belongs to the system's security services. The PS3 developer wiki says that most of them stop
+  working while Linux uses it.
 
-The extra SPU is the one the system uses for its security services. The PS3 developer wiki says that Linux can use it
-too (`spu_base.enumerate_shared=1`), and that most of those services stop working meanwhile. Decrypting or starting
-programs may therefore fail while the emulator holds it, so load everything first and give it back on exit.
+So the plan is 6 SPUs: 5 raw and 1 normal thread. The video decoder has to share an SPU, for example by swapping with a
+role through the emulator's own save and load code (`0x113108`, `0x1133ec`).
 
 **The eighth SPU is ruled out.** Forum reports conflict on whether it can be switched on, but Linux still saw 7 after
 the setting was changed, and a chip that marks it as defective ignores the setting. The setting is in the system

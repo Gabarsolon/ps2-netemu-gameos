@@ -34,8 +34,7 @@ accesses. See obstacle 1 in FEASIBILITY.md.
 - Each SPU used its own address map, which a process cannot set up (see [CALLS.md](CALLS.md), "Address map of each SPU").
 - `test4_spumap`: plain transfers work on 5 raw SPUs. Setting the maps through the kernel powered off the console
   (2027-01-01), so that way is dropped.
-- Next: test whether a process signed with system permission gets 7 SPUs, 6 of them raw ([CALLS.md](CALLS.md)); patch
-  the transfer addresses in the SPU programs, then the scheduler and the new start function.
+- Next: patch the transfer addresses in the SPU programs, then the scheduler and the new start function.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
@@ -45,7 +44,7 @@ Each is a small standalone program for the console. Test 1 comes first because t
 | 1 | Can a payload map memory at `0x1_00000000` in a GameOS process, and does it survive thread switches? | reads and writes stay correct for 10 minutes on both PPU threads, and the XMB still opens |
 | 2 | How much main and video memory does a process started like `ps1_netemu` get? | main memory covers the need after trimming, video memory is 248 MiB or the need can be cut |
 | 3 | How long does a memory fault take to reach a handler and return? | time is known and compared with how often the emulator faults |
-| 4 | Is a seventh SPU available? If not, which roles can share? | 7 SPUs, or a working map for 6 |
+| 4 | Which roles can share an SPU during video? A seventh is not available for raw use ([CALLS.md](CALLS.md)) | a working map for 6 |
 
 If test 1 fails, use the alternative design or stop.
 

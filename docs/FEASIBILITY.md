@@ -180,7 +180,7 @@ stacks, libraries and what the port itself adds:
 ### 3. SPUs
 It creates 7; GameOS gives a process 6, of which 5 can be raw. The seventh is shared by the video decoder and a second
 graphics helper, and the emulator can already work without that helper. What is missing is a place for the video decoder.
-The kernel can hand out a seventh SPU to a process with system permission. That is read from its code and not tried yet.
+The kernel has a seventh SPU, but it can only run normal SPU threads, and only when no SPU is raw.
 The SPU addresses also have to move. See [CALLS.md](CALLS.md).
 
 ### 4. Memory faults
@@ -257,7 +257,7 @@ Some loss is likely. The size is unknown until it is measured.
 | Part | Expected effect |
 |---|---|
 | Recompiled EE code | none to small, see below |
-| 6 SPUs instead of 7, if the seventh cannot be had | probably the largest loss, worst in games that already struggle |
+| 6 SPUs instead of 7 | probably the largest loss, worst in games that already struggle |
 | Smaller code cache | stutter when a game refills it |
 | Faults and interrupts through GameOS | small to large, depending on how often they happen |
 | XMB and plugins in the background | small |
