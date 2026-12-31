@@ -35,6 +35,8 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
 ## Running something on the console
 1. Take a screen grab with `ps3_auto.py grab`. `ps3_auto.py state` reports `xmb=True` even while a dialog covers
    the XMB. Close "The system was not turned off properly" with Back: `http://<console>/pad.ps3?circle`.
+   After a power cut the console asks to set the time and date. Do not set it, just press X:
+   `http://<console>/pad.ps3?cross`. Do all of this yourself with webMAN's virtual pad instead of asking the user.
 2. Turn on automatic start after a power cut: `http://<console>/syscall.ps3?377|1`. It is cleared by every boot.
 3. Sign the app with the output file already named `EBOOT.BIN`. The signature covers the file name, and any other
    name ends in error `80029533` at launch. RPCS3 does not check this.
