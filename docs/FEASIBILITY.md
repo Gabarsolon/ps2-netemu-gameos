@@ -34,7 +34,7 @@ including the recompiler's output, has to change.
 
 ### 2. Memory
 The image and the fixed objects need 220.8 MiB, before USB, disk and stack buffers. A GameOS game process
-gets about 213 MiB (assumed). That is at least 7.8 MiB too much. Candidates to shrink are the 48 MiB EE code
+gets 213 MiB (measured, see below). That is at least 7.8 MiB too much. Candidates to shrink are the 48 MiB EE code
 cache, and the USB and disk buffers that GameOS would make unnecessary.
 
 ### 3. SPUs
@@ -68,23 +68,27 @@ The kernel decides a process's reachable addresses in two places, and both shut 
   calls `0x2666f8` -> `0x735a8`. `0x735a8` inserts an SLB entry only when the faulting address is
   `< 0x100000000`, or in the single window `0x400000000 .. 0x41fffffff`. Any other address returns -1 and
   the fault becomes fatal to the process.
-- **Explicit maps.** `sys_mmapper` (syscalls 330/332/337/348) maps inside the process's virtual address-space
-  object, whose base and length (fields `+0x38`, `+0x40`) are fixed when the process starts and stay below 4 GiB.
+- **Explicit maps.** `sys_mmapper_allocate_address` and `sys_mmapper_map_shared_memory` pass user addresses as
+  32-bit values, so an ordinary process cannot ask for a range above 4 GiB with them.
 
-The emulator's map needs `ee_ram` at `0x1_00000000`, `ee_jit_code` at `0xd_00000000`, `eeram_jit_lut` at
-`0xe_00000000`, and `/dev/zero`/DMA aliases at `0x40_00000000`. None of these is `< 0x100000000` or in the
-`0x400000000` window (note `0x100000000` is 4 GiB exactly, which already fails the `<` test). `iop_ram` at
-`0x400000000` is the only region that lands in the window the kernel already serves.
+Of the emulator's map, only `iop_ram` at `0x4_00000000` falls in an accepted window. `ee_ram`, `ee_jit_code`,
+`eeram_jit_lut` and the `/dev/zero` and DMA aliases do not.
 
-**So the no-payload path cannot work on this firmware.** A GameOS process gets no segment above 4 GiB. The
-design's small LV2 payload (CFW) must either widen `0x735a8`'s bounds and the process VAS range, or insert the
-high segments directly. The free low kernel space found for such a payload: `0x110`, `0x20c`, `0xf68` (live,
-zeroed), and spare SLB slots are available. These are analysis notes, not yet a built or tested payload.
+**So the emulator's current memory map cannot be used by an unmodified GameOS process.** Two routes remain:
+change what the kernel accepts, or move the map below 4 GiB and patch the code that builds these addresses,
+including the recompiler. This comes from reading the kernel; no address above 4 GiB was tried on a console.
 
-## On-console probe (built 2026-12-31, not yet run)
+## Measured on the console (2026-12-31, CECH-25xx, 4.93 CEX, Cobra 8.5)
 
-`test1_highmem/` builds a homebrew app that asks the kernel (via `sys_mmapper`) for addresses at 2 GiB (control),
-4 GiB, `0x400000000`, `0xd_00000000` and `0xe_00000000`, and logs each return code to
-`/dev_hdd0/tmp/mmtest.log`. It only reads syscall results, never dereferences an unmapped address, so it cannot
-fault the system; at worst the app itself exits. It confirms the static finding above on real hardware and
-measures the address class a normal process is handed. Build: `deliverables/TestHighmem.pkg`.
+`test1_highmem/`, a homebrew app started from the XMB:
+
+| | Result |
+|---|---|
+| Main memory of the process | `0xd500000`, 213 MiB |
+| Still free in the test app | `0x92e0000`, 146.9 MiB (what holds the other 66 MiB was not checked) |
+| Free 256 MiB address ranges | 7, from `0x50000000` to `0xbfffffff` |
+| Mapping 1 MiB at `0xb0000000`, write and read back | works |
+
+- **Address space is not the limit below 4 GiB.** 1.75 GiB is free, and the emulator's memory objects add up to
+  171.3 MiB. Alignment and the address arithmetic in the code still have to be checked.
+- **Main memory is.** The known need is 220.8 MiB, so at least 7.8 MiB must go before anything else is added.

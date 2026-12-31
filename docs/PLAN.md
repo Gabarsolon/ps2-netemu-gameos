@@ -11,6 +11,11 @@
 
 Alternative without a payload: move everything below 4 GiB and patch the recompiler. More patches, slower code.
 
+## Status (2026-12-31)
+- Test 1: not run. Reading the kernel shows an unmodified one refuses these addresses (see FEASIBILITY.md).
+- Test 2: main memory measured, 213 MiB. Video memory is still open.
+- The alternative without a payload has enough address space: 1.75 GiB is free below 4 GiB.
+
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
 
