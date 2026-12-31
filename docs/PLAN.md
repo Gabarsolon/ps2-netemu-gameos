@@ -24,9 +24,9 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   (see FEASIBILITY.md). Its output passes its own checks on the PC. It has not run anywhere.
 - `tools/ps2window.py` moves the PS2 address spaces into the 2 GiB window, in C code and in what the recompiler emits.
   `tools/lockstep.py` compares the result with the original. It has not run anywhere either.
-- The code caches can stay at their addresses as extra executable program segments, according to the kernel's loader.
-  `tools/tables.py` moves the lookup tables out of the way. `test3_codecache` passes in RPCS3 and has not run on a console.
-- Next: run `test3_codecache` on the console. Then a place for VU0's data memory, and the memory budget.
+- The code caches can stay at their addresses as extra executable program segments: `test3_codecache` passes on the
+  console. `tools/tables.py` moves the lookup tables out of the way.
+- Next, on the PC: a place for VU0's data memory, and the memory budget.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.

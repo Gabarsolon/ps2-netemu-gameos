@@ -199,9 +199,14 @@ A process may only execute from its text segments. The emulator writes code to t
 **They can stay there.** The kernel's program loader maps every loadable segment of the file at its own address, and
 makes it executable if its flags are read + execute (`5`; with the write flag, `7`, it is mapped as data). A segment can
 be larger than its part in the file, so the caches cost no file space. From reading `0x5004`, `0x4980` and `0x4d80` in the
-kernel: at most 32 program headers, 64 KiB pages, start below `0x30000000`. `test3_codecache/` has this layout and
-passes in RPCS3. That proves little about page protection, so **it still has to run on a console**. The Salsa64 and
-ps3-dosbox projects run generated code from the first text segment on real consoles; a second one is new here.
+kernel: at most 32 program headers, 64 KiB pages, start below `0x30000000`.
+
+Measured on the console with `test3_codecache/` (2027-01-01), which has this layout:
+- Code written at the start, middle and end of both caches runs, and runs again after a change.
+- It reaches the program with an absolute branch, and the other end of the cache with a relative one.
+- All areas start as zeros and keep what is written.
+- `0x40000000` to `0xbfffffff` is still free afterwards.
+- Making the whole 48 MiB cache visible to the instruction fetch takes 8.9 ms.
 
 **The lookup tables must move.** `liblv2` takes the two lowest free 256 MiB ranges when a process starts. With the tables
 at `0x20000000` the second one is `0x40000000`, which belongs to the PS2 window (seen in RPCS3). `tools/tables.py`

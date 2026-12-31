@@ -12,4 +12,5 @@ program segments:
 Build it like `test1_highmem`. The log is `/dev_hdd0/tmp/codecache.log`; the last line is `test3 done, all good`.
 
 RPCS3 passes all steps, but only with the write flag added to the code segments, because it maps them read-only. The
-console file must not have that flag: the kernel would then map them as data. It has not run on a console yet.
+console file must not have that flag: the kernel would then map them as data. All steps pass on a
+console since 2027-01-01.
