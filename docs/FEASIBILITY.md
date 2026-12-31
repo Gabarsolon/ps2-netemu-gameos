@@ -105,9 +105,13 @@ thread's registers (58) and resume it (57), after which it repeats the instructi
   (read, and the refusal was measured).
 - LV2 sends the event before it parks the thread. Call 57 panics the kernel if it finds the thread neither running
   nor parked (read at `0x1fa08`). The handler must not run ahead of the faulting thread. This is the likely
-  cause of the console hang on 2026-12-31, which left no log.
+  cause of the console hang on 2026-12-31, which left no log. With a lower handler priority and a 2 ms wait the same
+  calls work. The port needs a proper check instead of the wait.
 
-Not measured yet: whether the whole cycle works in a process, and how long it takes.
+Measured with `test2_window`: a process receives the fault, maps the page or rewrites the faulting instruction in its
+own text segment, and the thread carries on (32 of 32 for both). From the access to the handler takes 8 to 10 us. The
+way back was not timed. The emulator rewrites each instruction after its first fault, so this cost should be paid
+once per instruction, until the original access is put back.
 
 ### 5. Generated code
 GameOS lets an application run generated code only from its text segment, according to the notes of the ps3-dosbox
@@ -161,6 +165,6 @@ This comes from reading the kernel; no address above 4 GiB was tried on a consol
 | The same 32 MiB of memory mapped at three addresses 512 and 768 MiB apart (`test2_window/`) | works, all three show the same data |
 
 - **Address space is not the limit below 4 GiB.** 1.75 GiB is free, and the emulator's memory objects add up to
-  171.3 MiB. The range at `0x40000000` was taken by the test app's own heap in both runs. RPCS3 hands it out when that
-  heap does not exist; on the console this is not measured yet, and the 31-bit window depends on it.
+  171.3 MiB. The range at `0x40000000` is free as well if the program does not use the SDK's
+  default heap: `test2_window` reserved all of `0x40000000` to `0xbfffffff`, the 2 GiB the 31-bit window needs.
 - **Main memory is.** The known need is 220.8 MiB, so at least 7.8 MiB must go before anything else is added.

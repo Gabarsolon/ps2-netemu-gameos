@@ -36,11 +36,13 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
 1. Take a screen grab with `ps3_auto.py grab`. `ps3_auto.py state` reports `xmb=True` even while a dialog covers
    the XMB. Close "The system was not turned off properly" with Back: `http://<console>/pad.ps3?circle`.
 2. Turn on automatic start after a power cut: `http://<console>/syscall.ps3?377|1`. It is cleared by every boot.
-3. Copy the app to `/dev_hdd0/game/<ID>/` over FTP and confirm that `USRDIR/EBOOT.BIN` is there. With an unknown
+3. Sign the app with the output file already named `EBOOT.BIN`. The signature covers the file name, and any other
+   name ends in error `80029533` at launch. RPCS3 does not check this.
+4. Copy the app to `/dev_hdd0/game/<ID>/` over FTP and confirm that `USRDIR/EBOOT.BIN` is there. With an unknown
    ID, webMAN clicks an XMB item instead, which can start the disc in the drive.
-4. Open `http://<console>/play.ps3?<ID>`, read the app's log over FTP, and grab the screen again to confirm the
+5. Open `http://<console>/play.ps3?<ID>`, read the app's log over FTP, and grab the screen again to confirm the
    XMB is back.
-5. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`.
+6. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`.
 
 A hang loses files created shortly before it. Upload the log file first and let the app write into it, as
 `local/console.sh` does. Resume a faulting thread only once it is parked, or LV2 panics.

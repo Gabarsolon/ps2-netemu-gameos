@@ -18,8 +18,8 @@ accesses. See obstacle 1 in FEASIBILITY.md.
 - Test 2: main memory measured, 213 MiB. Video memory is still open.
 - A 2 GiB window for the PS2 address space has no overlaps (see FEASIBILITY.md). Mapping PS2 RAM at its mirror
   addresses works on the console.
-- Next, on the console: `test2_window` stage 2 (does `0x40000000` come free, does fault reporting work), then stage 3
-  (rewriting the faulting instruction).
+- The window at `0x40000000`, fault reporting and rewriting the faulting instruction all work in a process on the
+  console (`test2_window`, all stages).
 - Next, on the PC: which of the fixed-address accesses remain once the emulator's own kernel and interrupt code are
   replaced.
 
