@@ -112,8 +112,8 @@ What this does not prove:
 - Emitted code was judged by the arguments given to the encoders. No generated code has been looked at yet.
 - Data that SPU programs use was not checked. They may build the old addresses themselves.
 - Code that belongs to the emulator's own kernel still uses the old addresses. It has to be replaced anyway.
-- The data memory of the vector unit at `0x30000000` appears four times, 4 KiB apart. Whether a process can map that is
-  open.
+- The data memory of the vector unit is no longer mapped at `0x11004000` for the EE. Handlers do those accesses (see
+  "VU0's data memory" below). An SPU transfer to that address would find no page.
 - The IOP's cache control register `0xfffe0130` arrives as `0x1ffe0130`. Its handler has to know.
 
 **Fixed addresses.** 3055 loads and stores in the main code use an address just below zero without a base register,
@@ -162,12 +162,19 @@ gets 213 MiB (measured, see below). That is at least 7.8 MiB too much. Candidate
 
 | Part | Size | Idea |
 |---|---|---|
-| EE code cache | 48 MiB | the main block heap is 31.5 MiB of it; its limits are constants near `0x182eb0`, `0x183064` and `0x2effc` |
+| EE code cache | 48 MiB | done: 32 MiB, see below |
 | EE block lookup table | 32 MiB | one 32-bit entry for each instruction in PS2 RAM; smaller only with a different lookup |
-| Uninitialised data | 38.3 MiB | includes buffers for USB and disk that GameOS makes unnecessary; not yet identified |
+| Uninitialised data | 38.3 MiB | done: 8.2 MiB of it is never used, see below. More may go with the USB and disk code |
 | `SGSXdr` | 23 MiB | purpose not known |
 
-A code cache of 32 MiB instead of 48 would cover the known shortage.
+`tools/ram.py` saves 24.2 MiB (checked on the PC, not run). That leaves 196.6 MiB, 16.4 MiB below the limit, for
+stacks, libraries and what the port itself adds:
+
+- **Code cache, 16 MiB.** The cache is two areas on one free list, and the setup no longer adds the second. Before it
+  translates code, the emulator goes round the cache and drops the oldest translations until the new one fits
+  (`0x181b44`). A smaller cache means that games with a lot of code translate some of it again. How often is unknown.
+- **Memory card buffer, 8.2 MiB.** `0x1bdc7a0` to `0x241c7a0` is used only by the function `0x1289f0`, which nothing calls.
+  The data segment is split around it.
 
 ### 3. SPUs
 It creates 7, while GameOS gives a process 6 (assumed). Eight logical roles are already spread over the seven
@@ -225,9 +232,18 @@ code calls. An earlier version of `tools/rebase.py` moved them into data with th
 short. They now stand in the text segment at `0x15e00`. Every address that the C code gives to the absolute-branch
 encoders is inside the text segment.
 
+**VU0's data memory.** The original maps these 4 KiB four times in a row at `0x30000000`, with VU1's registers behind
+them. `liblv2` takes that page, and a process has no pages below 64 KiB (read in calls 330 and 332), so the
+repeats cannot be mapped. `tools/vu0mem.py` changes this (checked on the PC, not run):
+
+- The memory appears once, at `0x9100c000`, in an unused part of the IOP window.
+- Generated code clears the two address bits that select a repeat. That is one more instruction per VU0 access.
+- VIF0 merges its base in 113 places. Its offsets are always below 4 KiB, so nothing has to be cleared there.
+- EE accesses to `0x11004000` go through handlers like those of VU1's data memory. They are slower than a mapped page.
+- VU0 code that reaches VU1's registers hits the unmapped page `0x91010000`. The fault handler has to do these accesses;
+  it does not exist yet.
+
 Still open here:
-- VU0's data memory at `0x30000000` shares its first 64 KiB with a page that `liblv2` takes, so it has to move. It
-  also appears four times, 4 KiB apart, and a process gets no pages that small for this.
 - Six calls go into code below `0x10000`, which a process cannot have. They read a configuration file (`0x3960` to
   `0x3af0`) and belong to the call layer.
 

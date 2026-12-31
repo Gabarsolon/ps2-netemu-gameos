@@ -1,6 +1,8 @@
 """Run the original and the patched code side by side and report where they differ in more than the moved addresses.
 
-Usage: python lockstep.py <original.elf> <patched.elf> [paths per entry]
+Usage: python lockstep.py <original.elf> <patched.elf> [paths per entry] [first-last]
+
+The last argument leaves out a range of addresses. VIF0 (3026c-3fad4) is one function of 60 KiB and takes minutes.
 
 Not an emulator: branches are taken at random (the same way on both sides) and memory returns random values that look
 like PS2 addresses, counters or pointers. Both sides must then make the same loads, stores, compares and calls in the
@@ -16,6 +18,7 @@ import fixedaddr as f
 import highaddr as h
 import ps2window as p
 from tables import NEW, OLD, ROM
+from vu0mem import BASE as VU0_NEW, OLD as VU0
 
 M = (1 << 64) - 1
 STACK = 0xD0010000
@@ -38,6 +41,8 @@ def moved(v):
         return p.SPU2 + (v & 0x3FFFFF)
     if 8 << 32 <= v < (8 << 32) + 0x1000000:
         return p.SOUND + (v & 0xFFFFFF)
+    if VU0 <= v < VU0 + 0x1000:
+        return v - VU0 + VU0_NEW
     if (OLD <= v < OLD + 0x2000000 or OLD + ROM <= v < OLD + ROM + 0x400000):
         return v - OLD + NEW
     s = v - (1 << 64) if v >> 63 else v
@@ -451,11 +456,12 @@ def job(args):
 def main():
     old, new = sys.argv[1:3]
     paths = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+    first, last = [int(v, 16) for v in sys.argv[4].split("-")] if len(sys.argv) > 4 else (0, 0)
     code = f.Code(h.load(old))
     code.run()
     read = h.reader(h.load(new))
     changed = [va for va in range(f.START, 0x2903B4, 4)
-               if struct.unpack(">I", read(va, 4))[0] != code.at(va)]
+               if struct.unpack(">I", read(va, 4))[0] != code.at(va) and not first <= va < last]
     # every known entry point whose code, up to the next one, was changed
     import bisect
     starts = sorted({e: s[1] for e, s in code.seeds}.items())
@@ -475,7 +481,8 @@ def main():
                 known.update(where)
                 problems.update(dict(found))
             # functions that receive pointers, although nothing in them was changed
-            more = {k[1] for k in known if k[0] == "argument" and f.START <= k[1] < 0x2903B4} - entries
+            more = {k[1] for k in known if k[0] == "argument" and f.START <= k[1] < 0x2903B4
+                    and not first <= k[1] < last} - entries
             entries |= more
             want += [(e, False, []) for e in sorted(more)]
             if len(known) == len(facts):

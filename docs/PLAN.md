@@ -26,7 +26,9 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   `tools/lockstep.py` compares the result with the original. It has not run anywhere either.
 - The code caches can stay at their addresses as extra executable program segments: `test3_codecache` passes on the
   console. `tools/tables.py` moves the lookup tables out of the way.
-- Next, on the PC: a place for VU0's data memory, and the memory budget.
+- `tools/vu0mem.py` moves the data memory of VU0 into the window, and `tools/ram.py` saves 24.2 MiB, which puts the
+  emulator 16.4 MiB below what a process gets. Neither result has run anywhere.
+- Next, on the PC: replace the emulator's own kernel and hypervisor calls.
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.
