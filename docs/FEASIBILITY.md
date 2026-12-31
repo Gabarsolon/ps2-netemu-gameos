@@ -59,3 +59,32 @@ Some loss is likely. The size is unknown until it is measured.
 | GPU work | little change, since the GPU does the same drawing |
 
 Rewriting the recompiler for 32-bit addresses would add work to memory accesses, so it is the slower choice.
+
+## Confirmed from the LV2 kernel (4.93 CEX, read-only analysis 2026-12-31)
+
+The kernel decides a process's reachable addresses in two places, and both shut out the emulator's map.
+
+- **Segment faults.** A data or instruction segment miss enters the handler at `0x275168`/`0x2752ac`, which
+  calls `0x2666f8` -> `0x735a8`. `0x735a8` inserts an SLB entry only when the faulting address is
+  `< 0x100000000`, or in the single window `0x400000000 .. 0x41fffffff`. Any other address returns -1 and
+  the fault becomes fatal to the process.
+- **Explicit maps.** `sys_mmapper` (syscalls 330/332/337/348) maps inside the process's virtual address-space
+  object, whose base and length (fields `+0x38`, `+0x40`) are fixed when the process starts and stay below 4 GiB.
+
+The emulator's map needs `ee_ram` at `0x1_00000000`, `ee_jit_code` at `0xd_00000000`, `eeram_jit_lut` at
+`0xe_00000000`, and `/dev/zero`/DMA aliases at `0x40_00000000`. None of these is `< 0x100000000` or in the
+`0x400000000` window (note `0x100000000` is 4 GiB exactly, which already fails the `<` test). `iop_ram` at
+`0x400000000` is the only region that lands in the window the kernel already serves.
+
+**So the no-payload path cannot work on this firmware.** A GameOS process gets no segment above 4 GiB. The
+design's small LV2 payload (CFW) must either widen `0x735a8`'s bounds and the process VAS range, or insert the
+high segments directly. The free low kernel space found for such a payload: `0x110`, `0x20c`, `0xf68` (live,
+zeroed), and spare SLB slots are available. These are analysis notes, not yet a built or tested payload.
+
+## On-console probe (built 2026-12-31, not yet run)
+
+`test1_highmem/` builds a homebrew app that asks the kernel (via `sys_mmapper`) for addresses at 2 GiB (control),
+4 GiB, `0x400000000`, `0xd_00000000` and `0xe_00000000`, and logs each return code to
+`/dev_hdd0/tmp/mmtest.log`. It only reads syscall results, never dereferences an unmapped address, so it cannot
+fault the system; at worst the app itself exits. It confirms the static finding above on real hardware and
+measures the address class a normal process is handed. Build: `deliverables/TestHighmem.pkg`.
