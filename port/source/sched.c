@@ -200,6 +200,7 @@ void kernel(struct frame *f, u32 number)
         if (!c->depth)
             leave("interrupt return outside of a handler");
         emu_leave(c->leave_sp);
+    case 3: case 4: return;                                 /* they patch two words of the old kernel itself */
     case 5:
         r[3] = msr_of(f);
         set_ee(c, thread, 0);

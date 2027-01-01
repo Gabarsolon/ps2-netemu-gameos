@@ -35,6 +35,7 @@ SITES = {0x113134: 19, 0x113468: 20, 0x113474: 21,     # address of SPU 6 or 7 f
          0x1356B8: 14}                      # path of the disc image, just before it is opened
 NEVER = ((0x16000, 0x16E74), (0x16E74, 0x18F88), (0x1183A8, 0x118850))
 TRAP = 0x7FE00008
+TRACE = 0x7C1CFBA6                                  # mtspr 1020: marks for a trace, privileged, nothing reads them
 
 
 def kind(w):
@@ -85,6 +86,9 @@ def main():
     sites = never = 0
     for i, w in enumerate(code):
         a = START + 4 * i
+        if w & 0xFC1FFFFF == TRACE:
+            put(a, [0x60000000])
+            continue
         if not kind(w):
             continue
         if any(x <= a < y for x, y in NEVER):

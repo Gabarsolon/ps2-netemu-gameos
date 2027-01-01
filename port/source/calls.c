@@ -47,8 +47,8 @@ static void hypervisor(struct frame *f, u32 number)
     case 78: f->r[4] = 0x100 + a * 4 + b; return;           /* outlet: SPU and class, only used by call 28 */
     case 28: return;                                        /* outlet to plug: see set_handler */
     case 61: raw_spu(151, a, b, c); return;
-    case 66: raw_spu(154, a, b, c); return;
-    case 67: raw_spu(155, a, b, PTR(&stat)); f->r[4] = stat; return;
+    case 66: raw_spu(153, a, b, c); return;
+    case 67: raw_spu(154, a, b, PTR(&stat)); f->r[4] = stat; return;
     case 164: return;                                       /* set a parameter of a virtual serial port */
     case 165: f->r[4] = 1; return;                          /* read one: the size that raises an interrupt */
     case 166: f->r[4] = 0; return;                          /* interrupt of the virtual serial ports: never comes */
