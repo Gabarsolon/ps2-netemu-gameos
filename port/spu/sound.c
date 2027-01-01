@@ -82,9 +82,12 @@ void picture(void)
         } else if (block[0]) {
             move(block, SHADOW + 0x1A100, 0x320, MFC_GET_CMD);  /* again: the first word was the last one written */
             wait_for(1u << TAG);
-            copy(0x1A120, 0x1A150);
-            copy(0x1A160, 0x1A1E0);
-            copy(0x1A280, 0x1A420);
+            /* Only what the main CPU writes (its 0x261f18). The places between belong to this program: 0x1a130
+             * and 0x1a140 say where the pictures are, 0x1a190 how long a line is. */
+            copy(0x1A120, 0x1A130);
+            copy(0x1A160, 0x1A190);
+            copy(0x1A1A0, 0x1A1E0);
+            copy(0x1A250, 0x1A420);
             working = 1;
             HERE(0x1A100)[0] = block[0];
         }

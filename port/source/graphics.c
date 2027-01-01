@@ -42,12 +42,29 @@ static void wait_idle(void)
         (unsigned)U32((u32)control + 0x40), (unsigned)U32((u32)control + 0x44), (unsigned)U32((u32)control + 0x48));
 }
 
+/* What the chip was given to see, so that it can be taken back before the memory goes. */
+static struct { u32 io, size; } mapped[24];
+static u32 maps;
+
+static void take_back(void)
+{
+    u32 failed = 0;
+    for (u32 i = 0; i < maps; i++) {
+        lv2syscall3(673, context, mapped[i].io, mapped[i].size);
+        if (p1)
+            LOG("  graphics keeps %x: %x\n", (unsigned)mapped[i].io, (unsigned)p1);
+        failed += p1 != 0;
+    }
+    LOG("graphics gives back %u of %u ranges\n", (unsigned)(maps - failed), (unsigned)maps);
+    maps = 0;
+}
+
 s32 graphics_close(void)
 {
     if (!context)
         return 0;
     wait_idle();
-    sleep_us(2000000);                      /* time to read the log over FTP, in case the next call freezes the console */
+    take_back();
     lv2syscall1(671, context);
     return (s32)p1;
 }
@@ -124,6 +141,8 @@ s32 graphics_map(u32 io, u32 address, u32 size, u64 flags)
     else
 #endif
         r = map(io, address, size, flags);
+    if (!r && maps < sizeof mapped / sizeof *mapped)
+        mapped[maps].io = io, mapped[maps++].size = size;
     LOG("    graphics sees %x (%x bytes) at %x: %x\n", (unsigned)address, (unsigned)size, (unsigned)io, (unsigned)r);
     return r;
 }

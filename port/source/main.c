@@ -111,6 +111,7 @@ static void clean_up(void)
     shutting_down = 1;
     LOG("threads stop\n");
     sound_stop();
+    audio_stop();
     sleep_us(20000);
     for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
         *(volatile u32 *)(uintptr_t)(SPU_LS(n) + 0x4401C) = 0;              /* run control: stop */
@@ -287,7 +288,15 @@ static void code_check(void)
     }
 }
 
-#define STEP(code, ...) (LOG("  %x\n", code), emu(code, __VA_ARGS__), code_check())
+/* Test help: the address of the step before which the program ends, as text in a file. */
+static u32 cut_at;
+static void step(u32 code)
+{
+    LOG("  %x\n", (unsigned)code);
+    if (code == cut_at)
+        leave("cut");
+}
+#define STEP(code, ...) (step(code), emu(code, __VA_ARGS__), code_check())
 static void set_up(void)
 {
     static const u32 map_of_spu[7] = {0x20840, 0x208C0, 0x20940, 0x20980, 0x20A00, 0x20A50, 0x20A90};
@@ -405,6 +414,15 @@ static void set_up_2(void)
 static u32 last_stage = 9;
 static void read_last_stage(void)
 {
+    s32 cut;
+    char text[9] = "";
+    u64 length = 0;
+    if (!sysLv2FsOpen("/dev_hdd0/game/TESTHIM01/USRDIR/port.cut", SYS_O_RDONLY, &cut, 0, NULL, 0)) {
+        sysLv2FsRead(cut, text, sizeof text - 1, &length);
+        sysLv2FsClose(cut);
+        for (char *c = text; (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'f'); c++)
+            cut_at = cut_at << 4 | (u32)(*c <= '9' ? *c - '0' : *c - 'a' + 10);
+    }
     s32 file;
     char digit[3] = {0, 0, 0};
     u64 got = 0;

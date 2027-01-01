@@ -62,7 +62,8 @@ u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
 void flip_done(void);
 void sound_start(void);                                     /* sound.c */
 void sound_signal(u32 bits);
-void sound_message(u32 message);
+void sound_played(u32 buffer, int last);
+void audio_stop(void);
 void video_start(void);
 void video_state(void);
 void sound_state(void);

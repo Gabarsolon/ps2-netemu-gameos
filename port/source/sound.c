@@ -87,6 +87,7 @@ static void start(struct program *p, u32 shadow, u32 size, u32 entry)
     memset(&argument, 0, sizeof argument);
     a = sysSpuThreadGroupCreate(&p->group, 1, 16, &group_attribute);
     b = sysSpuThreadInitialize(&p->thread, p->group, 0, &image, &attribute, &argument);
+    sysSpuThreadSetConfiguration(p->thread, SPU_SIGNAL1_OR | SPU_SIGNAL2_OR);   /* bits add up */
     c = sysSpuThreadGroupStart(p->group);
     LOG("SPU thread \"%s\": %x %x %x\n", p->name, (unsigned)a, (unsigned)b, (unsigned)c);
     if (a || b || c)
@@ -120,12 +121,15 @@ void sound_start(void)
     start(&sound, SPU_SHADOW, LOADED, ENTRY);
 }
 
-void sound_message(u32 message)
+/* Tells the sound program that the audio chip is done with a buffer. Its main loop (0x8ec) reads signal register 2 for this,
+ * which GameOS can write for an SPU thread. One bit per buffer (0x9ad0) says that it is free, 0x80000 asks for the next, and 8 says that the
+ * chip has run dry: then the program hands over two again (0xa080). */
+void sound_played(u32 buffer, int last)
 {
-    static u32 messages;
-    s32 r = sysSpuThreadWriteMb(sound.thread, message);
-    if (r || messages++ < 3)
-        LOG("  sound message %x: %x\n", (unsigned)message, (unsigned)r);
+    static u32 told;
+    s32 r = sysSpuThreadWriteSignal(sound.thread, 1, 0x10000000u << buffer | (last ? 8 : 0x80000));
+    if (r || !told++)
+        LOG("  sound buffer played: %x\n", (unsigned)r);
 }
 
 /* Does what the emulator's 0x1fc38 does for the video decoder, without its handling of a real SPU. */
