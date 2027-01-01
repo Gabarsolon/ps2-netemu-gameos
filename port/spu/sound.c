@@ -19,9 +19,26 @@ static void poll(void)
     wait_for(1u << TAG);
 }
 
+/* The program calls this while it waits for the time of its next sample. It catches up by itself when it gets the SPU back
+ * late, so this is the moment to let the video decoder work, if there is something for it to do. */
+static void share(void)
+{
+    static volatile unsigned start[32] __attribute__((aligned(128))), signals[32] __attribute__((aligned(128)));
+    static unsigned rounds;
+    if (rounds++ & 3)
+        return;
+    move(start, VIDEO_SHADOW, 128, MFC_GET_CMD);
+    move(signals, VIDEO_SHADOW + SIGNAL, 128, MFC_GET_CMD);
+    wait_for(1u << TAG);
+    if (!start[5] || !start[17] || signals[3] || signals[8])
+        yield();
+}
+
 void count(void)
 {
     poll();
+    if (!pending)
+        share();
     result[0] = pending != 0;
 }
 

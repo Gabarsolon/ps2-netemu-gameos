@@ -377,12 +377,13 @@ static void set_up_2(void)
     STEP(0x122B68, 0, 0, 0, 0);
     STEP(0x20094, 0, 0, 0, 0);
     sound_start();
+    audio_start();
     STEP(0x1EC84, 0, 0, 0, 0);
     STEP(0x1FBC0, 0, 0, 0, 0);
     STEP(0x1F54C, 0, 0, 0, 0);
-    /* 0x1fc38 starts the video decoder on SPU 6 and waits for it. It has no SPU here yet, so PS2 videos cannot work.
-     * State 1 means: the decoder is in, the second graphics back end (SPU 7) is out. Calls 22 keep it that way. */
+    /* State 1 means: the decoder is in, the second graphics back end (SPU 7) is out. Calls 22 keep it that way. */
     U32(0xB46080) = 1;
+    video_start();
     STEP(0x1FB80, 0, 0, 0, 0);
     STEP(0x1F900, 0, 0, 0, 0);
     STEP(0x1FAB0, 0, 0, 0, 0);

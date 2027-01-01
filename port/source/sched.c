@@ -329,7 +329,7 @@ static u64 new_stack(u8 *stack, u32 size, void (*code)(void))
 
 #define REQUESTS 100
 static struct request { u32 op, address, value, pc, at; } request[REQUESTS];
-static u32 requests;
+u32 requests;
 
 static void interrupt_entry(void *arg)
 {
@@ -534,6 +534,14 @@ void sample_cpu(void)
             log_registers(object + 19);
         }
     log_drive();
+    for (u32 i = 0; i < 0x180; i += 32)
+        LOG("  shared %03x: %016llx %016llx %016llx %016llx\n", (unsigned)i, (unsigned long long)U64(0x757000 + i), (unsigned long long)U64(0x757008 + i),
+            (unsigned long long)U64(0x757010 + i), (unsigned long long)U64(0x757018 + i));
+    for (u32 i = 0; i < 64; i += 32)
+        LOG("  waiting %03x: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)(6000 + i), (unsigned)U32(0x750000 + 6000 + i), (unsigned)U32(0x750004 + 6000 + i),
+            (unsigned)U32(0x750008 + 6000 + i), (unsigned)U32(0x75000C + 6000 + i), (unsigned)U32(0x750010 + 6000 + i),
+            (unsigned)U32(0x750014 + 6000 + i), (unsigned)U32(0x750018 + 6000 + i), (unsigned)U32(0x75001C + 6000 + i));
+    LOG("requests of the IOP program: %u\n", (unsigned)requests);
     LOG("request of the IOP program: %08x %08x %08x %08x\n", (unsigned)U32(SPU_LS(0) + 0x2C090), (unsigned)U32(SPU_LS(0) + 0x2C094),
         (unsigned)U32(SPU_LS(0) + 0x2C098), (unsigned)U32(SPU_LS(0) + 0x2C09C));
     static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};

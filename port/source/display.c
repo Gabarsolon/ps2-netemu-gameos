@@ -64,14 +64,14 @@ u32 display_flip(u32 to, u32 offset)
 static void tell(u32 flips, u32 blanks)
 {
     u32 fe = (u32)U64(0xB5B850) + 0x1A000, gs = 0xB5B108;
-    LOG("    [TV: %u flips, %u blanks, picture %x | flags %08x %08x, at %x on %x busy %x, size %x %x | %llx %llx %llx %llx | %llx %llx %llx | %llx %llx %llx, state %x]\n",
+    LOG("    [TV: %u flips, %u blanks, picture %x | flags %08x %08x, at %x on %x busy %x, size %x %x | %llx %llx %llx %llx | %llx %llx %llx | %llx %llx %llx, state %x, IOP %u]\n",
         (unsigned)flips, (unsigned)blanks, (unsigned)U32(HEAD(1) + 12), (unsigned)U32(0x757008), (unsigned)U32(0x75700C),
         (unsigned)fe, (unsigned)U32(fe + 0x150), (unsigned)U32(fe + 0x100), (unsigned)U32(SCREEN + 0x10), (unsigned)U32(SCREEN + 0x14),
         (unsigned long long)U64(gs), (unsigned long long)U64(gs + 0x28), (unsigned long long)U64(gs + 0x40),
         (unsigned long long)U64(gs + 0x78), (unsigned long long)U64(gs + 0x160), (unsigned long long)U64(gs + 0x168),
         (unsigned long long)U64(gs + 0x178), (unsigned long long)U64(0x305F2A8 + 0x10060),
         (unsigned long long)U64(0x305F2A8 + 0x10070), (unsigned long long)U64(0x305F2A8 + 0x100B0),
-        (unsigned)U32(0x305F2A8 + 0x10058));
+        (unsigned)U32(0x305F2A8 + 0x10058), (unsigned)requests);
 }
 
 static void display_thread(void *unused)

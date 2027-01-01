@@ -2,7 +2,12 @@
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
 
-#define SHADOW 0x7F000000u                  /* stands in for the local store of the sound and picture program */
+#define SOUND_SHADOW 0x7F000000u            /* stands in for the local store of the sound and picture program */
+#define VIDEO_SHADOW 0x7F100000u            /* and this for the video decoder's */
+#ifndef SHADOW
+#define SHADOW SOUND_SHADOW
+#endif
+#define VIDEO_BUSY 0x54020u                 /* in the decoder's shadow: not 0 while it has work left but not the SPU */
 #define SIGNAL 0x54000u                     /* line with its first signal register, at +0xc */
 #define TAG 31
 
@@ -13,6 +18,12 @@ static inline void wait_for(unsigned tags)
     spu_writech(MFC_WrTagUpdate, MFC_TAG_UPDATE_ALL);
     (void)spu_readch(MFC_RdTagStat);
     spu_writech(MFC_WrTagMask, mask);
+}
+
+/* The sound program and the video decoder share one SPU. This lets the other one run, if it is ready to. */
+static inline void yield(void)
+{
+    __asm__ volatile("stop 0x100\n nop" ::: "memory");
 }
 
 static inline void move(volatile void *here, unsigned there, unsigned size, unsigned command)

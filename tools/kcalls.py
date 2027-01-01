@@ -36,12 +36,6 @@ FIXES.update({0x1F9DC: (0x64639000, 0x64638900), 0x1252B0: (0x65299000, 0x652989
 FIXES.update({0x1FF78: (0x480F4159, 0x60000000)})
 # Generated code asks for the time here, with its own value in r1, so the stub cannot put a frame there: mftb r15 instead.
 FIXES.update({0x1232F4: (0x3960000C, 0x7DEC42E6), 0x1232F8: (0x44000002, 0x60000000)})
-# The video decoder has no SPU yet. The emulator waits for its answer to each command (compare, bne to the load before it);
-# without the branch every command counts as done at once. Videos show nothing, the rest goes on.
-FIXES.update({a: (0x409EFFF8, 0x60000000) for a in (
-    0x29550, 0x29600, 0x296B0, 0x29760, 0x29810, 0x298C0, 0x29920, 0x29980, 0x2DD98, 0x2DDF8, 0x2DE58, 0x2DEB8, 0x2DF18,
-    0x2DF78, 0x2DFD8, 0x2E038, 0x2E070, 0x42778)})
-FIXES.update({a: (0x4082FFF8, 0x60000000) for a in (0x125C0C, 0x125CBC, 0x125DC0, 0x125E40, 0x125EA4, 0x125F6C)})
 # Instructions that the port carries out itself: the stub returns behind them.
 SITES = {0x113134: 19, 0x113468: 20, 0x113474: 21,     # address of SPU 6 or 7 from its number
          0x195F4: 11,                       # next SPU's address while the SPU programs are copied

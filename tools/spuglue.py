@@ -1,4 +1,4 @@
-"""Glue for the sound and picture program, which runs as an SPU thread instead of a raw SPU.
+"""Glue for the sound and picture program and the video decoder, which run as SPU threads instead of raw SPUs.
 
 Usage: python spuglue.py <spu-elf-gcc> <output header>
 
@@ -29,7 +29,10 @@ IOP = {
     **{a: ('tell', r) for a, r in {0x2F878: 81, 0x2F938: 82, 0x2FAE8: 82, 0x34384: 82, 0x34484: 83, 0x36AE4: 95,
                                    0x36CE4: 83, 0x38BDC: 86, 0x38D9C: 92, 0x393BC: 86, 0x394BC: 85, 0x39C2C: 83,
                                    0x39CB4: 83}.items()}}
-PROGRAMS = (('sound', 0x3A000, 0x1800, SOUND), ('iop', 0x3E580, 0xE80, IOP))
+VIDEO = {**{a: ('poll', 7) for a in (0x31984, 0x319F8, 0x31A6C, 0x31AD4)},
+         **{a: ('count', 0) for a in (0x3199C, 0x31A10, 0x31A84, 0x31AEC)},
+         **{a: ('read', 0) for a in (0x319A4, 0x31A18, 0x31A8C, 0x31AF4)}}
+PROGRAMS = (('sound', 0x3A000, 0x1800, SOUND), ('iop', 0x3E580, 0xE80, IOP), ('video', 0x3B000, 0x3000, VIDEO))
 
 
 def rchcnt(channel, r):
@@ -56,6 +59,7 @@ KINDS = {
     'picture': (lambda r: stqd(r, 1, -16), 'CALL picture\n    stqd ${r},-16($1)'),
     'print': (lambda r: 0x081 << 23 | (-1328 & 0xFFFF) << 7 | r, 'bi $0'),
     'source': (lambda r: wrch(16, r), 'stqa ${r},argument'),
+    'poll': (lambda r: 0x061 << 23 | 0x10 >> 2 << 7 | r, 'CALL poll\n    lqa ${r},0x10'),
     'tell': (lambda r: wrch(21, r), 'CALL tell'),
 }
 

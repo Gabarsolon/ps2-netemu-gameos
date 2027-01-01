@@ -1,6 +1,7 @@
-/* The program that plays the PS2's sound and puts its pictures together (spu_spu2, role 1). A process can have five raw
- * SPUs, and they are taken, so this one runs as an SPU thread. Nobody can reach the local store of such a thread, so the
- * others use a block of memory instead, and glue code in the two SPU programs carries the data over: tools/spuglue.py. */
+/* Two programs run as SPU threads, because a process can have five raw SPUs and they are taken: the one that plays the PS2's
+ * sound and puts its pictures together (spu_spu2, role 1), and the video decoder (spu_ipu, role 6). They share the sixth SPU:
+ * each gives it up when it has nothing to do. Nobody can reach the local store of such a thread, so the others use a block of
+ * memory instead, and glue code in the SPU programs carries the data over: tools/spuglue.py. */
 #include <string.h>
 #include <sys/file.h>
 #include <sys/lv2_syscall.h>
@@ -15,10 +16,16 @@
 #define LOADED 0x3B800u                     /* with the glue */
 #define ENTRY 0x5200u
 #define SIGNAL (SPU_SHADOW + 0x5400C)
+#define RECORDS 25                          /* places with the upper half of the audio chip's address */
 
-static sys_spu_group_t group;
-static sys_spu_thread_t sound;
-static volatile u32 ended;
+#define EMU_TOC 0x751280u                   /* the emulator's r2 */
+#define VIDEO (SPU_SHADOW + 0x100000)
+#define VIDEO_PROGRAM 0x1C90480u
+#define VIDEO_SIZE 0x3AC80u
+#define VIDEO_ENTRY 0x31868u
+
+static struct program { const char *name; sys_spu_group_t group; sys_spu_thread_t thread; volatile u32 ended; }
+    sound = {"ps2 sound and picture", 0, 0, 0}, video = {"ps2 video decoder", 0, 0, 0};
 
 static void insert(u32 local_store, u32 to, const u32 *code, u32 size, const struct glue_place *place, u32 places)
 {
@@ -41,82 +48,142 @@ void sound_signal(u32 bits)
     __sync_fetch_and_or((volatile u32 *)(uintptr_t)SIGNAL, bits);
 }
 
-static void wait_for_end(void *unused)
+static void wait_for_end(void *which)
 {
+    struct program *p = which;
     u32 cause = 0, status = 0;
-    (void)unused;
-    s32 r = sysSpuThreadGroupJoin(group, &cause, &status);
-    ended = 1;
-    LOG("the sound SPU thread ended: %x, cause %x, status %x\n", (unsigned)r, (unsigned)cause, (unsigned)status);
+    s32 r = sysSpuThreadGroupJoin(p->group, &cause, &status);
+    p->ended = 1;
+    LOG("SPU thread \"%s\" ended: %x, cause %x, status %x\n", p->name, (unsigned)r, (unsigned)cause, (unsigned)status);
     sysThreadExit(0);
 }
 
-/* `start` is the emulator's own start function for this program, 0x1ff18. It fills in addresses and waits for a message;
- * tools/kcalls.py takes out the start itself. The values end up in the shadow, and the thread starts with a copy of it. */
-void sound_start(void)
+/* Starts an SPU thread with a copy of its shadow. */
+static void start(struct program *p, u32 shadow, u32 size, u32 entry)
 {
     /* The SDK's sysSpuSegment lacks the padding: the kernel reads the address 16 bytes in. */
     static struct { u32 type, to, size, padding, from, padding2; } segment;
     static sysSpuImage image;
-    static const char name[] = "ps2 sound and picture";
     sysSpuThreadGroupAttribute group_attribute;
     sysSpuThreadAttribute attribute;
     sysSpuThreadArgument argument;
     sys_ppu_thread_t thread;
     s32 a, b, c;
 
+    segment.type = SPU_SEGMENT_TYPE_COPY;
+    segment.to = 0;
+    segment.size = size;
+    segment.from = shadow;
+    image.type = SPU_IMAGE_TYPE_USER;
+    image.entryPoint = entry;
+    image.segments = PTR(&segment);
+    image.segmentCount = 1;
+    memset(&group_attribute, 0, sizeof group_attribute);
+    group_attribute.nsize = strlen(p->name) + 1;
+    group_attribute.name = p->name;
+    memset(&attribute, 0, sizeof attribute);
+    attribute.nsize = strlen(p->name) + 1;
+    attribute.name = p->name;
+    memset(&argument, 0, sizeof argument);
+    a = sysSpuThreadGroupCreate(&p->group, 1, 16, &group_attribute);
+    b = sysSpuThreadInitialize(&p->thread, p->group, 0, &image, &attribute, &argument);
+    c = sysSpuThreadGroupStart(p->group);
+    LOG("SPU thread \"%s\": %x %x %x\n", p->name, (unsigned)a, (unsigned)b, (unsigned)c);
+    if (a || b || c)
+        leave("no SPU for the sound or the video decoder");
+    sysThreadCreate(&thread, wait_for_end, p, 500, 0x4000, 0, (char *)"SPU thread end");
+}
+
+/* `start` is the emulator's own start function for this program, 0x1ff18. It fills in addresses and waits for a message;
+ * tools/kcalls.py takes out the start itself. The values end up in the shadow, and the thread starts with a copy of it. */
+void sound_start(void)
+{
+    u32 records = 0;
     memset((void *)(uintptr_t)SPU_SHADOW, 0, 0x60000);
     memcpy((void *)(uintptr_t)SPU_SHADOW, (void *)(uintptr_t)PROGRAM, PROGRAM_SIZE);
     INSERT(SPU_SHADOW, GLUE_SOUND, sound);
     INSERT(SPU_LS(0), GLUE_IOP, iop);
+    /* The program hands its buffers to the audio chip through records at 0xa0020210. Here audio.c reads them, in the shadow
+     * (ilhu rt,0xa002 becomes ilhu rt,0x7f04). The chip marks a record while it plays the buffer, with the bits 0x07000000;
+     * here the program's own record says so from the start, and audio.c clears it. */
+    for (u32 a = SPU_SHADOW + 0x9000; a < SPU_SHADOW + 0xA500; a += 4)
+        if (U32(a) >> 7 == 0x41500100u >> 7) {
+            U32(a) = 0x413F8200u | (U32(a) & 127);
+            records++;
+        }
+    if (records != RECORDS || U32(SPU_SHADOW + 0x1ABA0) != 1)
+        leave("the sound program's records are not where they should be");
+    U32(SPU_SHADOW + 0x1ABA0) = SOUND_READY;
     U32(SPU_SHADOW + 0x44014) = 1;                          /* the message that the start function waits for */
     U32(SPU_SHADOW + 0x44004) = 0x1234;
     emu(0x1FF18, 0, 0, 0, 0);
-
-    segment.type = SPU_SEGMENT_TYPE_COPY;
-    segment.to = 0;
-    segment.size = LOADED;
-    segment.from = SPU_SHADOW;
-    image.type = SPU_IMAGE_TYPE_USER;
-    image.entryPoint = ENTRY;
-    image.segments = PTR(&segment);
-    image.segmentCount = 1;
-    memset(&group_attribute, 0, sizeof group_attribute);
-    group_attribute.nsize = sizeof name;
-    group_attribute.name = name;
-    memset(&attribute, 0, sizeof attribute);
-    attribute.nsize = sizeof name;
-    attribute.name = name;
-    memset(&argument, 0, sizeof argument);
-    a = sysSpuThreadGroupCreate(&group, 1, 16, &group_attribute);
-    b = sysSpuThreadInitialize(&sound, group, 0, &image, &attribute, &argument);
-    c = sysSpuThreadGroupStart(group);
-    LOG("sound SPU thread: %x %x %x, signals %x\n", (unsigned)a, (unsigned)b, (unsigned)c, (unsigned)U32(SIGNAL));
-    if (a || b || c)
-        leave("no SPU for the sound and the picture");
-    sysThreadCreate(&thread, wait_for_end, NULL, 500, 0x4000, 0, (char *)"sound end");
+    start(&sound, SPU_SHADOW, LOADED, ENTRY);
 }
 
-/* Test help for the end of a run: the program's local store goes to /dev_hdd0/tmp/port_spu5.bin. */
-void sound_state(void)
+void sound_message(u32 message)
+{
+    static u32 messages;
+    s32 r = sysSpuThreadWriteMb(sound.thread, message);
+    if (r || messages++ < 3)
+        LOG("  sound message %x: %x\n", (unsigned)message, (unsigned)r);
+}
+
+/* Does what the emulator's 0x1fc38 does for the video decoder, without its handling of a real SPU. */
+void video_start(void)
+{
+    u32 counter = (u32)U64(EMU_TOC - 29136);                /* what the main CPU has asked for and waits for */
+    memset((void *)(uintptr_t)VIDEO, 0, 0x60000);
+    memcpy((void *)(uintptr_t)VIDEO, (void *)(uintptr_t)VIDEO_PROGRAM, VIDEO_SIZE);
+    INSERT(VIDEO, GLUE_VIDEO, video);
+    U32(0xB5B838) = VIDEO;
+    U32(0xB5B848) = VIDEO;
+    LOG("video decoder: counter at %x, %x; its memory %llx\n", (unsigned)counter, (unsigned)U32(counter),
+        (unsigned long long)U64(0xB5B840));
+    U32(counter) = 1;                                       /* the decoder counts its own start as the first */
+    U32(counter + 8) = U32(counter + 12) = 0x30000;
+    emu(0x12B2DC, 3, VIDEO + 0x180, 0, 0);
+    emu(0x12B2DC, 4, VIDEO + 0x200, 0, 0);
+    emu(0x12B2EC, 8, VIDEO + 0x280, 0, 0);
+    for (u32 i = 0; i < 16; i += 4)                         /* no command, no control value */
+        U32(VIDEO + 0x10 + i) = U32(VIDEO + 0x40 + i) = ~0u;
+    start(&video, VIDEO, 0x3E000, VIDEO_ENTRY);
+}
+
+/* Test help for the end of a run: the programs' local stores go to /dev_hdd0/tmp/port_spu5.bin and port_spu6.bin. */
+static void save(struct program *p, const char *path)
 {
     static u64 part[0x800];
     s32 file, r = 0;
     u64 done;
-    LOG("sound SPU thread: %s, signals waiting %x\n", ended ? "ended" : "there", (unsigned)U32(SIGNAL));
-    if (ended || sysLv2FsOpen("/dev_hdd0/tmp/port_spu5.bin", SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0))
+    if (p->ended || sysLv2FsOpen(path, SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0))
         return;
     for (u32 a = 0; a < 0x40000; a += sizeof part) {
         for (u32 i = 0; i < sizeof part / 8 && !r; i++)
-            r = sysSpuThreadReadLocalStorage(sound, a + i * 8, &part[i], 8);
+            r = sysSpuThreadReadLocalStorage(p->thread, a + i * 8, &part[i], 8);
         sysLv2FsWrite(file, part, sizeof part, &done);
     }
     sysLv2FsClose(file);
-    LOG("  its local store is saved: %x\n", (unsigned)r);
+    LOG("  the local store of \"%s\" is saved: %x\n", p->name, (unsigned)r);
+}
+
+void video_state(void)
+{
+    const volatile u32 *c = (const volatile u32 *)(uintptr_t)(VIDEO + 0x54040);
+    LOG("  video decoder: %s, %u commands, %u control, %u signals, %u pauses, %u rounds; done %x\n", video.ended ? "ended" : "there",
+        (unsigned)c[0], (unsigned)c[1], (unsigned)c[2], (unsigned)c[3], (unsigned)c[4], (unsigned)U32(VIDEO + 0x70));
+}
+
+void sound_state(void)
+{
+    LOG("sound SPU thread: %s, signals waiting %x\n", sound.ended ? "ended" : "there", (unsigned)U32(SIGNAL));
+    save(&sound, "/dev_hdd0/tmp/port_spu5.bin");
+    save(&video, "/dev_hdd0/tmp/port_spu6.bin");
 }
 
 void sound_stop(void)
 {
-    if (sound && !ended)
-        LOG("sound SPU thread stops: %x\n", (unsigned)sysSpuThreadGroupTerminate(group, 0));
+    if (video.thread && !video.ended)
+        LOG("video decoder stops: %x\n", (unsigned)sysSpuThreadGroupTerminate(video.group, 0));
+    if (sound.thread && !sound.ended)
+        LOG("sound SPU thread stops: %x\n", (unsigned)sysSpuThreadGroupTerminate(sound.group, 0));
 }
