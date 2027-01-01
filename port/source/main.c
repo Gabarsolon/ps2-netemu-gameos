@@ -208,6 +208,9 @@ static void finish_spu_tables(void)
     static const struct { u32 word, value; } open[] = {
         {0x1C1CE34, 0x757000 - 0xD0000000u}, {0x1C56934, 0x757000 - 0xD0000000u}, {0x8B3634, 0x757000 - 0xD0000000u},
         {0x8BF234, 0x757000 - 0xD0000000u},  {0x1C7F034, 0x757000 - 0xD0000000u}, {0x1CCB134, 0x757000 - 0xD0000000u},
+        /* graphics registers: three programs get their address from the main CPU code, which already has the new one.
+         * spu_spu2 reads the reports at 0xa0020000 itself. */
+        {0x1C7F028, 0}, {0x1C907A8, 0}, {0x1CCB128, 0}, {0x1C56928, 0xA0300000u - 0xA0020000u},
         {0x1C5690C, 0xC0000000u - 0x30000000u},                     /* video memory */
         {0x8BF240, RING_BASE},
         {0x8B3604, 0x9100C000u - 0x11004000u},                      /* VU0 data memory, for DMA from EE memory */

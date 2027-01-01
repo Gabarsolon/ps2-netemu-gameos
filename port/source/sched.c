@@ -43,10 +43,10 @@ static struct task {
     struct context context;
 } task[TASKS] = {                                           /* entries: see 0x18500..0x18a00 */
     {"SYS", 0x11DB84, 0, 0, 0, 0, 0, {1, 0, 0}},
-    {"VRC", 0x123B70, 0, 0, 0, 0, 0, {1, 0, 0}},
-    {"HDD", 0x12C110, 1ULL << 44, 0, 0, 0, 0, {1, 0, 0}},
-    {"MECHA", 0x135600, 0, 0, 0, 0, 0, {1, 0, 0}},
-    {"UI", 0x262A58, 1ULL << 44, 0, 0, 0, 0, {1, 0, 0}},
+    {"VRC", 0x123B70, 1ULL << 44, 0, 0, 0, 0, {1, 0, 0}},
+    {"MECHA", 0x135600, 1ULL << 44, 0, 0, 0, 0, {1, 0, 0}},
+    {"HDD", 0x12C110, 0, 0, 0, 0, 0, {1, 0, 0}},
+    {"UI", 0x262A58, 0, 0, 0, 0, 0, {1, 0, 0}},
     /* BL2LNK 0xba9ec, BL2MAIN 0xba284 and USB 0xbad80 drive the USB controllers and Bluetooth, which GameOS has. */
     {"BL2LNK", 0, TOP, 0, 0, 0, 1, {1, 0, 0}},
     {"BL2MAIN", 0, TOP, 0, 0, 0, 1, {1, 0, 0}},
@@ -376,11 +376,38 @@ static void cpu_thread(void *arg)
     sysThreadExit(0);
 }
 
+/* Stands in for the graphics back end, which has no SPU yet: accepts every command block without drawing anything. */
+static void back_end_stand_in(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        if (U32(SPU_SHADOW + 0x200) != 0xFFFFFFFFu) {
+            static u32 blocks;
+            if (blocks++ < 4)
+                LOG("  back end gets %x %x\n", (unsigned)U32(SPU_SHADOW + 0x200), (unsigned)U32(SPU_SHADOW + 0x204));
+            U32(SPU_SHADOW + 0x200) = 0xFFFFFFFFu;
+        }
+        lv2syscall1(141, 100);
+    }
+}
+
+#ifdef TRAP_AFTER
+/* Test help for RPCS3: turns the emulator's code into traps, so that the crash report says where the threads are. */
+static void trap_everything(void)
+{
+    LOG("traps\n");
+    for (u32 a = TRAP_FROM; a < TRAP_TO; a += 4)
+        U32(a) = 0x7FE00008;
+}
+#endif
+
+static void pause_us(u32 us) { lv2syscall1(141, us); }
+
 /* Says what runs, for the log. */
 static void watch(void *arg)
 {
     (void)arg;
-    for (u32 n = 0; n < 6; n++) {
+    for (u32 n = 0; n < 4; n++) {
         lv2syscall1(141, 2000000);
         LOG("[now: task %s, pending %x%08x, timer %u, interrupts", current ? current->name : "none", (unsigned)(pending >> 32),
             (unsigned)pending, (unsigned)running[0]);
@@ -389,7 +416,17 @@ static void watch(void *arg)
         for (u32 i = 0; i < 5; i++)
             LOG(" | %s waits %x%08x has %x%08x", task[i].name, (unsigned)(task[i].wait >> 32), (unsigned)task[i].wait,
                 (unsigned)(task[i].arrived >> 32), (unsigned)task[i].arrived);
+        if (n == 3)                                         /* only a stopped SPU tells where it is */
+            for (u32 i = 0; i < RAW_SPUS; i++)
+                U32(0xE004401C + i * 0x100000) = 0;
+        pause_us(1000);
+        for (u32 i = 0; i < RAW_SPUS; i++)                  /* status and next instruction of every SPU */
+            LOG(" | SPU %u %x at %x", (unsigned)i, (unsigned)U32(0xE0044024 + i * 0x100000), (unsigned)U32(0xE0044034 + i * 0x100000));
         LOG("]\n");
+#ifdef TRAP_AFTER
+        if (n == TRAP_AFTER)
+            trap_everything();
+#endif
     }
     sysThreadExit(0);
 }
@@ -416,6 +453,7 @@ void run_emulator(void)
     handlers = 1;
     connect_interrupts();
     sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
+    sysThreadCreate(&thread, back_end_stand_in, NULL, 200, 0x4000, 0, (char *)"back end");
     sysThreadCreate(&thread, timer_thread, NULL, 200, 0x4000, 0, (char *)"timer");
     sysThreadCreate(&thread, cpu_thread, NULL, 1001, 0x4000, 0, (char *)"main CPU");
     U64(0x933F80 + 0x1D8) |= 0x20000000;                    /* launch setting: the image comes from its menu */
