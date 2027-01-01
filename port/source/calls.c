@@ -19,7 +19,7 @@ void unknown(const struct frame *f, const char *what, u32 number)
 
 /* --- SPUs: the emulator's hypervisor calls become raw SPU calls. Its SPU number is the raw SPU number. --- */
 struct handler interrupt[INTERRUPTS];
-static u32 spus;
+u32 spus;                                                   /* raw SPUs created so far */
 
 static s32 raw_spu(u32 call, u64 spu, u64 class, u64 value) { lv2syscall3(call, spu, class, value); return (s32)p1; }
 

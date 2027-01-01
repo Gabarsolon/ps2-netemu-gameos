@@ -177,9 +177,13 @@ commands. The main CPU thread waits for the launch settings, so no PS2 code has 
   Interrupts and the timer are written, but none has fired yet.
 - **Files** (`files.c`): the emulator's own file layer answers through GameOS. The disc image is a plain file.
 - **Left out:** the video decoder (`0x1fc38`), so PS2 videos cannot work yet.
-- **Console build** (`-DCONSOLE=1`, not run yet): `kernel.c` opens the graphics context with 64 KiB pages and maps the local
-  store of `spu_fe`, so the real graphics registers replace `fake_control`. It changes the instruction at
-  `0x80000000000ebd88` for the length of one call. The run ends by itself after 20 seconds.
+- **Console build** (`-DCONSOLE=1`): `kernel.c` opens the graphics context with 64 KiB pages and maps the local store of
+  `spu_fe`, so the real graphics registers replace `fake_control`. It changes the instruction at `0x80000000000ebd88` for
+  the length of one call. A run ends by itself after 20 seconds.
+  **First run on 2027-01-01: the console froze and needed a power cycle.** The log had no line, so the step is unknown. The
+  log file was truncated at the start, which may have lost it; it is written in place now. A digit in
+  `USRDIR/port.stage` ends the next runs early: 0 program loaded, 1 memory and graphics, 2 constructors, 3 and 4 set-up,
+  9 everything.
 - **Test help, to be removed:** `back_end_stand_in` accepts graphics blocks without drawing, and `fake_control` stands in
   for the graphics registers that `spu_fe` uses.
 

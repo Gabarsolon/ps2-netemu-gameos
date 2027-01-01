@@ -50,7 +50,7 @@ void LOG(const char *format, ...)
 static void clean_up(void)
 {
     LOG("graphics: %x\n", (unsigned)graphics_close());
-    for (u32 n = 0; n < RAW_SPUS; n++) {
+    for (u32 n = 0; n < spus; n++) {
         lv2syscall1(161, n);
         LOG("SPU %u: %x\n", (unsigned)n, (unsigned)p1);
     }
@@ -290,13 +290,39 @@ static void set_up_2(void)
     LOG("second part done\n");
 }
 
+/* A trial run ends after the stage whose digit is in this file. Without the file everything runs. */
+static u32 last_stage = 9;
+static void read_last_stage(void)
+{
+    s32 file;
+    char digit = 0;
+    u64 got = 0;
+    s32 r = sysLv2FsOpen("/dev_hdd0/game/TESTHIM01/USRDIR/port.stage", SYS_O_RDONLY, &file, 0, NULL, 0);
+    LOG("stage file: %x\n", (unsigned)r);
+    if (r)
+        return;
+    sysLv2FsRead(file, &digit, 1, &got);
+    sysLv2FsClose(file);
+    if (got == 1 && digit >= '0' && digit <= '9')
+        last_stage = digit - '0';
+}
+
+static void stage(u32 number)
+{
+    LOG("stage %u of %u passed\n", (unsigned)number, (unsigned)last_stage);
+    if (number >= last_stage)
+        leave("last stage");
+}
+
 int main(void)
 {
     u64 toc, tls;
-    u32 flags = SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC;
-    if (sysLv2FsOpen("/dev_hdd0/tmp/port.log", flags, &out, 0666, NULL, 0))
+    /* Not truncated: a crash loses a file whose size has just changed. local/console_port.sh uploads a blank one. */
+    if (sysLv2FsOpen("/dev_hdd0/tmp/port.log", SYS_O_WRONLY | SYS_O_CREAT, &out, 0666, NULL, 0))
         return 1;
     LOG("port starts\n");
+    read_last_stage();
+    stage(0);
     __asm__ volatile("mr %0,2" : "=r"(toc));
     __asm__ volatile("mr %0,13" : "=r"(tls));
 #ifdef CONSOLE
@@ -306,12 +332,16 @@ int main(void)
     port_state[0] = toc;
     port_state[1] = port_state[2] = tls;
     map_memory();
+    stage(1);
     for (u32 i = 0; i < sizeof region / sizeof *region; i++)
         U64(region[i].object + 8) = region[i].at;
     constructors();
     LOG("constructors done\n");
+    stage(2);
     set_up();
+    stage(3);
     set_up_2();
+    stage(4);
     run_emulator();
     leave("end of what exists");
 }
