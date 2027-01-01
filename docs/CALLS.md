@@ -182,9 +182,17 @@ commands. The main CPU thread waits for the launch settings, so no PS2 code has 
   the length of one call. A run ends by itself after 20 seconds.
   A digit in `USRDIR/port.stage` ends a run early: 0 program loaded, 1 memory and graphics, 2 constructors, 3 and 4 set-up,
   9 everything.
-  **The first two starts on 2027-01-01 froze the console**, the second one with stage 0, and neither left a line in the log.
-  Likely cause: `merge.py` put the program headers at the end of the ELF. The header of the signed file covers everything
-  up to them, so it was 13 MB long instead of 4 to 5 KB. They are at the front again; not yet confirmed on the console.
+  A second digit is a pause after every log line of the second set-up part (units of 0.5 s), an "r" after it gives the front
+  end the real graphics registers.
+  **Measured on 2027-01-01:** the whole set-up runs, 5 raw SPUs work, 6 MiB of memory stay free, and the run ends back in
+  the XMB. The graphics chip executes the front end's commands out of its local store (`put` = `get` = `0xe027040`). At the
+  end the local stores of all five SPUs are the same as in RPCS3, word for word, apart from the table entry for the graphics
+  registers. What it took:
+  - Program headers at the front of the ELF. At the end they made the signed header 13 MB long, and the console froze.
+  - `0x285890` builds the address of the graphics labels (`0xa0040000`) with `subis`. It needed the new address too.
+  - One unexplained freeze in stage 4, when the run ended right after it. Since then the port waits until the graphics chip
+    is idle before it closes the context.
+  - While the port runs, webMAN sometimes does not answer for half a minute. That is not a freeze.
 - **Test help, to be removed:** `back_end_stand_in` accepts graphics blocks without drawing, and `fake_control` stands in
   for the graphics registers that `spu_fe` uses.
 

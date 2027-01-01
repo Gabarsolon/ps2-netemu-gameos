@@ -78,6 +78,12 @@ void dump_spus(void)
         }
         sysLv2FsClose(file);
     }
+    s32 file;                               /* the graphics commands the main CPU wrote */
+    u64 done;
+    if (!sysLv2FsOpen("/dev_hdd0/tmp/port_commands.bin", SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0)) {
+        sysLv2FsWrite(file, (void *)0xB5390000, 0x20000, &done);
+        sysLv2FsClose(file);
+    }
 }
 
 #ifdef CONSOLE
@@ -270,11 +276,8 @@ static void set_up(void)
 
 /* tools/spudma.py gives each SPU program a table that turns its addresses into addresses of this process. These
  * entries were open there. Each one is the new address minus the SPU address it belongs to, modulo 2^32. */
-#ifdef CONSOLE
-#define FRONT_END_CONTROL 0                                     /* the real graphics registers */
-#else
-#define FRONT_END_CONTROL (PTR(fake_control) - 0xA0100000u)     /* RPCS3 cannot run commands out of a local store */
-#endif
+static u32 real_control;    /* 1: the front end drives the real graphics registers. RPCS3 cannot run commands out of a local store. */
+#define FRONT_END_CONTROL (real_control ? 0 : PTR(fake_control) - 0xA0100000u)
 static void finish_spu_tables(void)
 {
     const struct { u32 word, value; } open[] = {
@@ -328,23 +331,25 @@ static void set_up_2(void)
 }
 
 /* A trial run ends after the stage whose digit is in this file. Without the file everything runs. A second digit is the
- * pause after every line of the second set-up part, in units of 0.5 seconds. */
+ * pause after every line of the second set-up part, in units of 0.5 seconds. An "r" after it lets the front end drive the
+ * real graphics registers, which works on the console. */
 static u32 last_stage = 9;
 static void read_last_stage(void)
 {
     s32 file;
-    char digit[2] = {0, 0};
+    char digit[3] = {0, 0, 0};
     u64 got = 0;
     s32 r = sysLv2FsOpen("/dev_hdd0/game/TESTHIM01/USRDIR/port.stage", SYS_O_RDONLY, &file, 0, NULL, 0);
     LOG("stage file: %x\n", (unsigned)r);
     if (r)
         return;
-    sysLv2FsRead(file, digit, 2, &got);
+    sysLv2FsRead(file, digit, 3, &got);
     sysLv2FsClose(file);
     if (got >= 1 && digit[0] >= '0' && digit[0] <= '9')
         last_stage = digit[0] - '0';
-    if (got == 2 && digit[1] >= '0' && digit[1] <= '9')
+    if (got >= 2 && digit[1] >= '0' && digit[1] <= '9')
         pause_wanted = (digit[1] - '0') * 500000;
+    real_control = got == 3 && digit[2] == 'r';
 }
 
 static void stage(u32 number)
