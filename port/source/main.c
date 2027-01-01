@@ -239,7 +239,8 @@ static void code_check(void)
 static void set_up(void)
 {
     static const u32 map_of_spu[7] = {0x20840, 0x208C0, 0x20940, 0x20980, 0x20A00, 0x20A50, 0x20A90};
-    static const u32 program[5][2] = {{0, 0x9346B0}, {1, 0x9346E0}, {6, 0x9346C8}, {2, 0x9346F8}, {3, 0x934698}};
+    static const u32 program[5][2] = {{0, 0x9346B0}, {1, 0x9481E8}, {6, 0x9346C8}, {2, 0x9346F8}, {3, 0x934698}};
+    /* number 1 is the graphics back end here, not the sound program: see tools/spuaddr.py */
 
     for (u32 i = 0; i < 4; i++)
         U64(0x933F80 + 0x180 + 8 * i) = 0x7FFFFFFFFFFFFFFFULL;          /* no event timer is running */
@@ -316,7 +317,7 @@ static void set_up_2(void)
     STEP(0x200E4, 0, 0, 0, 0);
     STEP(0x122B68, 0, 0, 0, 0);
     STEP(0x20094, 0, 0, 0, 0);
-    STEP(0x1FF18, 0, 0, 0, 0);
+    /* 0x1ff18 starts the sound program (SPU 1) and waits for its message. It has no SPU yet, so there is no sound. */
     STEP(0x1EC84, 0, 0, 0, 0);
     STEP(0x1FBC0, 0, 0, 0, 0);
     STEP(0x1F54C, 0, 0, 0, 0);

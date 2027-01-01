@@ -22,6 +22,7 @@ s32 with_small_pages(s32 (*open)(void))
     if (peek(FLAGS) != FLAGS_OLD)
         leave("not the kernel this was made for");
     LOG("  kernel: let the page size flag through\n");
+    sleep_us(3000000);                      /* test help: time to read the log before a freeze */
     poke(FLAGS, FLAGS_NEW);
     fill_instruction_cache();
     s32 r = open();

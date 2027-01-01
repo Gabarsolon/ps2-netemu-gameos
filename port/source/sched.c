@@ -377,17 +377,11 @@ static void cpu_thread(void *arg)
 }
 
 volatile u32 fake_control[0x1000 / 4] __attribute__((aligned(4096)));
-/* Stands in for the graphics back end, which has no SPU yet: accepts every command block without drawing anything. */
-static void back_end_stand_in(void *arg)
+/* Test help for RPCS3: stands in for the graphics chip, as the front end sees it. */
+static void graphics_stand_in(void *arg)
 {
     (void)arg;
     for (;;) {
-        if (U32(SPU_SHADOW + 0x200) != 0xFFFFFFFFu) {
-            static u32 blocks;
-            if (blocks++ < 4)
-                LOG("  back end gets %x %x\n", (unsigned)U32(SPU_SHADOW + 0x200), (unsigned)U32(SPU_SHADOW + 0x204));
-            U32(SPU_SHADOW + 0x200) = 0xFFFFFFFFu;
-        }
         fake_control[0x44 / 4] = fake_control[0x40 / 4];    /* the graphics chip is always done */
         lv2syscall1(141, 100);
     }
@@ -407,7 +401,7 @@ static void trap_everything(void)
 static void check_spu_code(void)
 {
     static const struct { u32 image, from, to, save; } place[RAW_SPUS] = {       /* save: 32 bytes that do change */
-        {0x1BE0000, 0x3CE00, 0x3E500, 0x3CEC0}, {0x1C1E500, 0x38400, 0x39EA0, 0x38440}, {0x8B4600, 0xAC00, 0xAF10, 0xAC80},
+        {0x1BE0000, 0x3CE00, 0x3E500, 0x3CEC0}, {0x1C7F400, 0x10A00, 0x11060, 0x10A40}, {0x8B4600, 0xAC00, 0xAF10, 0xAC80},
         {0x89A600, 0x19000, 0x19E70, 0x19040},  {0x1C58400, 0x26C00, 0x26F90, 0},
     };
     for (u32 n = 0; n < RAW_SPUS; n++) {
@@ -470,7 +464,7 @@ void run_emulator(void)
     handlers = 1;
     connect_interrupts();
     sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
-    sysThreadCreate(&thread, back_end_stand_in, NULL, 200, 0x4000, 0, (char *)"back end");
+    sysThreadCreate(&thread, graphics_stand_in, NULL, 200, 0x4000, 0, (char *)"graphics stand-in");
     sysThreadCreate(&thread, timer_thread, NULL, 200, 0x4000, 0, (char *)"timer");
     sysThreadCreate(&thread, cpu_thread, NULL, 1001, 0x4000, 0, (char *)"main CPU");
     U64(0x933F80 + 0x1D8) |= 0x20000000;                    /* launch setting: the image comes from its menu */

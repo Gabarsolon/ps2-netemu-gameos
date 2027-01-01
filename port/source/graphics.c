@@ -14,7 +14,9 @@ static u64 video, control, driver_info, reports;
 static s32 device_map(u64 *at, u64 *more) { lv2syscall3(675, PTR(at), PTR(more), 8); return (s32)p1; }
 static s32 video_allocate(u32 size) { lv2syscall7(668, PTR(&handle), PTR(&video), size, 0x80000, 0x300000, 15, 8); return (s32)p1; }
 #ifdef CONSOLE
-#define CONTEXT_FLAGS 0x822                                     /* 2: pages of 64 KiB, for the local stores */
+/* 2: pages of 64 KiB, for the local stores. 8: handle 0x13378086, labels at 0xf03f000, which is 0x2f000 in the front end's
+ * local store. The original's low bits are 0x2f; 4 (handles 0xfeed0003 and 4) and 1 are not known to be needed. */
+#define CONTEXT_FLAGS 0x82A
 #define context_open() with_small_pages(context_allocate)
 #else
 #define CONTEXT_FLAGS 0x820

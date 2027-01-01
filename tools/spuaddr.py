@@ -15,7 +15,13 @@ import fixedaddr as f
 import highaddr as h
 
 OLD, NEW = 0x40000000, 0xE0000000
-RAW, SHADOW = 5, 0x7F000000         # GameOS gives 5 raw SPUs; SPU 5, 6, 7 are ordinary memory 0x100000 apart at SHADOW
+# GameOS gives 5 raw SPUs. The graphics back end (SPU 5) gets number 1, because the graphics chip reads its local store. The
+# sound program (1), the video decoder (6) and the second back end (7) are ordinary memory 0x100000 apart at SHADOW.
+SHADOW = 0x7F000000
+PLACE = {0: NEW, 1: SHADOW, 2: NEW + 0x200000, 3: NEW + 0x300000, 4: NEW + 0x400000, 5: NEW + 0x100000,
+         6: SHADOW + 0x100000, 7: SHADOW + 0x200000}
+SECOND = 0x191FC                            # start of a loop over the SPUs, so this is number 1, not the sound program
+BACK_END = [0x2047C, 0x20494, 0x204DC]      # li r3,5 for calls that turn the number into an address
 TABLE, TABLE_END = 0x74F940, 0x750000
 DUMMY = 0x1BD9800                   # +0x3000..+0x5018 is used; the dead buffer starts at 0x1bdc7a0
 DUMMY_MFC = 0x4300                  # at DUMMY + 0x3000: "MFC stopped, queue empty", the code waits for these bits
@@ -39,7 +45,7 @@ def moved(v):
     """New address of an old SPU address, or None."""
     if OLD <= v < OLD + 8 * 0x80000:
         n = (v - OLD) >> 19
-        return (NEW + (n << 20) if n < RAW else SHADOW + (n - RAW << 20)) + (v & 0x7FFFF)
+        return PLACE[n] + (v & 0x7FFFF)
     if OLD + 0x10000000 <= v < OLD + 0x10400000 and v & 0x70000 == 0x60000:
         return DUMMY + (v & 0xFFFF)
     return None
@@ -68,7 +74,7 @@ class Patch:
             for va in group:
                 w = self.word(va)
                 assert w >> 26 == 15 and not w >> 16 & 31, hex(va)
-                self.load(va, moved((w & 0xFFFF) << 16), base)
+                self.load(va, NEW + 0x100000 if va == SECOND else moved((w & 0xFFFF) << 16), base)
         for va in SHIFTS:                                       # rldicr ra,rs,19,44 -> 20,43
             w = self.word(va)
             assert w >> 26 == 30 and w & 0xFFFF == 0x9B24, (hex(va), hex(w))
@@ -90,6 +96,9 @@ class Patch:
             assert w >> 26 == 15 and w & 0xFFFF == 0xC000 and s & 0xFFFF == 0x6CC2, (hex(sub), hex(s))
             self.put(sub, 27 << 26 | (w >> 16 & 31) << 21 | (w >> 21 & 31) << 16 | 0xE000)
             self.put(shift, s & 0xFFFF0000 | (44 & 31) << 11 | 20 << 6 | 1 << 1)
+        for va in BACK_END:
+            assert self.word(va) == 0x38600005, hex(va)
+            self.put(va, 0x38600001)
         for va in DROPPED:
             assert self.word(va) >> 26 == 62, hex(va)
             self.put(va, NOP)

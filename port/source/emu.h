@@ -15,7 +15,7 @@
 #define SPU2_BASE 0x88000000u
 #define SOUND_BASE 0x88400000u
 #define RING_BASE 0x89000000u       /* 16 MiB of drawing data for VU1 */
-#define SPU_SHADOW 0x7F000000u      /* SPUs 5 to 7 in tools/spuaddr.py: GameOS has only 5 raw ones */
+#define SPU_SHADOW 0x7F000000u      /* SPUs without a raw SPU, see PLACE in tools/spuaddr.py */
 #define GS_BASE 0xB4000000u
 #define SPU_LS(n) (0xE0000000u + (n) * 0x100000u)
 
@@ -40,7 +40,7 @@ int file_call(struct frame *f, u32 number);
 u32 memory(u32 size);
 extern char disc_image[];                                   /* sched.c: where the game is */
 /* sched.c */
-extern volatile u32 fake_control[];                         /* test help, see back_end_stand_in */
+extern volatile u32 fake_control[];                         /* test help, see graphics_stand_in */
 #define RAW_SPUS 5
 void run_emulator(void) __attribute__((noreturn));
 void kernel(struct frame *f, u32 number);
