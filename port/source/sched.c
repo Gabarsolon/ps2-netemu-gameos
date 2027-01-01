@@ -394,6 +394,8 @@ static void watch(void *arg)
     sysThreadExit(0);
 }
 
+char disc_image[256] = "/game/TESTHIM01/USRDIR/disc.iso";
+
 void run_emulator(void)
 {
     sys_mutex_attr_t attr;
@@ -416,6 +418,7 @@ void run_emulator(void)
     sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
     sysThreadCreate(&thread, timer_thread, NULL, 200, 0x4000, 0, (char *)"timer");
     sysThreadCreate(&thread, cpu_thread, NULL, 1001, 0x4000, 0, (char *)"main CPU");
+    U64(0x933F80 + 0x1D8) |= 0x20000000;                    /* launch setting: the image comes from its menu */
     current = next_task();
     task_switch(&scheduler_sp, current->sp);
     leave("all tasks have ended");

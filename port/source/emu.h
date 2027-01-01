@@ -38,6 +38,7 @@ extern u64 port_state[8];
 #define FILE_CALLS 0x20
 int file_call(struct frame *f, u32 number);
 u32 memory(u32 size);
+extern char disc_image[];                                   /* sched.c: where the game is */
 /* sched.c */
 #define RAW_SPUS 5
 void run_emulator(void) __attribute__((noreturn));

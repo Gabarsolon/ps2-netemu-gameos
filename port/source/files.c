@@ -106,6 +106,12 @@ static void disk_setup(void)
 int file_call(struct frame *f, u32 number)
 {
     u64 *r = f->r;
+    switch (number) {                                       /* 0x3960..0x3af0: a layer on top that can also read CONFIG files */
+    case 0x3960: number = FILE_CALLS; break;
+    case 0x39B0: number = FILE_CALLS + 4; break;
+    case 0x3A00: case 0x3AA0: number = FILE_CALLS + 2; break;
+    case 0x3A50: case 0x3AF0: r[3] = (u64)-2; return 1;     /* encrypted settings of Sony's own images */
+    }
     switch (number) {
     case FILE_CALLS + 0: r[3] = file_open((const char *)(uintptr_t)r[4]); return 1;
     case FILE_CALLS + 1: r[3] = file_close((u32)r[3]); return 1;

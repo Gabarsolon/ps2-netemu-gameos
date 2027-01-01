@@ -49,6 +49,9 @@ static void hypervisor(struct frame *f, u32 number)
     case 61: raw_spu(151, a, b, c); return;
     case 66: raw_spu(154, a, b, c); return;
     case 67: raw_spu(155, a, b, PTR(&stat)); f->r[4] = stat; return;
+    case 164: return;                                       /* set a parameter of a virtual serial port */
+    case 165: f->r[4] = 1; return;                          /* read one: the size that raises an interrupt */
+    case 166: f->r[4] = 0; return;                          /* interrupt of the virtual serial ports: never comes */
     case 27: return;                                        /* the interrupt thread ends the interrupt */
     case 9: return;                                         /* give up the processor */
     case 91:                                                /* fixed values of the console: none */
@@ -57,10 +60,10 @@ static void hypervisor(struct frame *f, u32 number)
         f->r[3] = (u64)-6;
         f->r[4] = f->r[5] = 0;
         return;
-    case 163:                                               /* read from a virtual serial port: nothing there */
+    case 162:                                               /* read from a virtual serial port: nothing there */
         f->r[4] = 0;
         return;
-    case 162:                                               /* write to one: port, address, size */
+    case 163:                                               /* write to one: port, address, size */
         LOG("    port %u takes %u bytes: %08x %08x %08x %08x\n", (unsigned)a, (unsigned)c, (unsigned)U32((u32)b),
             (unsigned)U32((u32)b + 4), (unsigned)U32((u32)b + 8), (unsigned)U32((u32)b + 12));
         f->r[4] = c;
@@ -82,6 +85,29 @@ u32 memory(u32 size)
     if ((s32)p1 || !at)
         leave("no memory");
     return at;
+}
+
+static u32 spu_address(u32 shifted)
+{
+    return shifted < RAW_SPUS << 20 ? 0xE0000000u + shifted : SPU_SHADOW + (shifted - (RAW_SPUS << 20));
+}
+
+/* A record that tells an SPU program which byte of the shared page to change. The SPUs see that page at 0xd0000000. */
+#define SHARED_PAGE 0x757000
+static void spu_record(u32 at, u32 first, u32 address)
+{
+    if (address - SHARED_PAGE > 0x17F)
+        leave("record for an address outside of the shared page");
+    for (u32 i = 0; i < 0x80; i += 4)
+        if (i < 0x10 || i >= 0x50)
+            U32(at + i) = 0x87654321;
+        else
+            U32(at + i) = i < 0x30 ? 0xFFFFFFFFu : 0;
+    U32(at) = first;
+    U32(at + 0x10) = 1;
+    U32(at + 0x14) = 0xD0000000u | (address - SHARED_PAGE);
+    U32(at + 0x18) = 8;
+    U32(at + 0x1C) = 0xD0000000u;
 }
 
 static void replaced(struct frame *f, u32 number)
@@ -127,6 +153,24 @@ static void replaced(struct frame *f, u32 number)
         }
         r[3] = 0;
         return;
+    case 14:                                                /* path of the disc image, and that it is not encrypted */
+        r[4] = PTR(disc_image);
+        r[5] = 0;
+        LOG("  disc image %s\n", disc_image);
+        return;
+    case 15:                                                /* its menu of images; the name only has to exist */
+        r[3] = PTR("IMAGE");
+        return;
+    case 16:                                                /* the decryption device, for Sony's own image files */
+        r[3] = 1;
+        return;
+    case 17:                                                /* number, record, address in the shared page, table */
+        spu_record((u32)r[4], 8, (u32)(r[5] + r[3]));
+        U32((u32)r[6] + 4 * (u32)r[3]) = (u32)r[4];
+        return;
+    case 18:                                                /* address in the shared page, record */
+        spu_record((u32)r[4], 0x10, (u32)r[3]);
+        return;
     case 13: {                                              /* memory: name, size, where to put both addresses */
         u32 at = memory((u32)r[4]);
         LOG("  memory \"%s\", %x bytes at %x\n", (char *)(uintptr_t)r[3], (unsigned)r[4], (unsigned)at);
@@ -134,6 +178,10 @@ static void replaced(struct frame *f, u32 number)
         U64((u32)r[6]) = at;
         return;
     }
+    case 22: return;                                        /* swap of video decoder and second back end */
+    case 19: r[4] = spu_address((u32)r[11]); return;        /* local store; the value is the number << 20 */
+    case 20: r[11] = spu_address((u32)r[9]) + 0x40000; return; /* its registers */
+    case 21: r[6] = spu_address((u32)r[9]); return;
     case 11:                                                /* the address of the next SPU */
         r[4] = r[4] == 0xE0400000u ? SPU_SHADOW : r[4] + 0x100000;
         return;
@@ -159,7 +207,8 @@ void port_dispatch(struct frame *f)
         return;
     }
     if (word < 0x4000)
-        unknown(f, "low function", word);
+        if (!file_call(f, word))
+            unknown(f, "low function", word);
     switch (word >> 1 & 0x3FF) {
     case 83:                                               /* mfmsr */
         f->r[target] = msr_of(f);

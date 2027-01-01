@@ -145,7 +145,24 @@ static void constructors(void)
 
 static u64 value(u32 object) { return U64(object + 8); }
 
-#define STEP(code, ...) (LOG("  %x\n", code), emu(code, __VA_ARGS__))
+/* Test help: says when a step has overwritten the emulator's code. */
+static void code_check(void)
+{
+    static u32 sum[0x28];
+    for (u32 page = 0; page < 0x27; page++) {
+        u32 total = 0, zero = 0, first = 0;
+        for (u32 a = 0x19000 + page * 0x10000; a < 0x19000 + (page + 1) * 0x10000; a += 4) {
+            total = total * 31 + U32(a);
+            if (!U32(a) && !zero++)
+                first = a;
+        }
+        if (sum[page] && sum[page] != total)
+            LOG("  CODE CHANGED near %x, %u zero words, first %x\n", (unsigned)(0x19000 + page * 0x10000), (unsigned)zero, (unsigned)first);
+        sum[page] = total;
+    }
+}
+
+#define STEP(code, ...) (LOG("  %x\n", code), emu(code, __VA_ARGS__), code_check())
 static void set_up(void)
 {
     static const u32 map_of_spu[7] = {0x20840, 0x208C0, 0x20940, 0x20980, 0x20A00, 0x20A50, 0x20A90};
@@ -213,7 +230,7 @@ static void set_up_2(void)
     /* 0x1cc90, 0x1bfbc and 0x1e584 set the video mode through the display's registers. GameOS has them. */
     graphics_watch();
     STEP(0x20360, 0, 0, 0, 0);
-    STEP(0xB9D54, 0, 0, 0, 0);
+    /* 0xb9d54 prepares USB and Bluetooth, which stay with GameOS. */
     STEP(0x133C80, 0, 0, 0, 0);
     STEP(0x12BE04, 0, 0, 0, 0);
     STEP(0x137AF8, 0, 0, 0, 0);
@@ -225,7 +242,9 @@ static void set_up_2(void)
     STEP(0x1EC84, 0, 0, 0, 0);
     STEP(0x1FBC0, 0, 0, 0, 0);
     STEP(0x1F54C, 0, 0, 0, 0);
-    STEP(0x1FC38, 0, 0, 0, 0);
+    /* 0x1fc38 starts the video decoder on SPU 6 and waits for it. It has no SPU here yet, so PS2 videos cannot work.
+     * State 1 means: the decoder is in, the second graphics back end (SPU 7) is out. Calls 22 keep it that way. */
+    U32(0xB46080) = 1;
     STEP(0x1FB80, 0, 0, 0, 0);
     STEP(0x1F900, 0, 0, 0, 0);
     STEP(0x1FAB0, 0, 0, 0, 0);
