@@ -100,6 +100,22 @@ void dump_spus(void)
 
 #ifdef CONSOLE
 /* The graphics chip must let go of the local stores before the SPUs go back to GameOS. */
+/* Test help: the next run writes over the log, so a reload leaves a copy in port_old.log. */
+static void keep_log(void)
+{
+    static u8 part[0x4000];
+    s32 from, to;
+    u64 got, done;
+    if (sysLv2FsOpen("/dev_hdd0/tmp/port.log", SYS_O_RDONLY, &from, 0, NULL, 0))
+        return;
+    if (!sysLv2FsOpen("/dev_hdd0/tmp/port_old.log", SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC, &to, 0666, NULL, 0)) {
+        while (!sysLv2FsRead(from, part, sizeof part, &got) && got)
+            sysLv2FsWrite(to, part, got, &done);
+        sysLv2FsClose(to);
+    }
+    sysLv2FsClose(from);
+}
+
 #define COMMAND_FILE "/dev_hdd0/tmp/port.cmd"
 #define PROGRAM "/dev_hdd0/game/TESTHIM01/USRDIR/PORT.SELF"
 static volatile u32 again, quick;
@@ -130,6 +146,7 @@ static void clean_up(void)
         lv2syscall1(161, n);
         LOG("SPU %u: %x\n", (unsigned)n, (unsigned)p1);
     }
+    vector_mode(0);
     LOG("cleaned up\n");
 }
 
@@ -184,8 +201,10 @@ void leave(const char *why)
     LOG("port stopped: %s\n", why);
 #ifdef CONSOLE
     clean_up();
-    if (again)
+    if (again) {
+        keep_log();
         sysProcessExitSpawn2(PROGRAM, NULL, NULL, 0, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_64K);
+    }
 #endif
     lv2syscall1(22, 1);
     for (;;)
@@ -343,6 +362,7 @@ static void set_up(void)
     STEP(0x20708, 0, 0, 0, 0);
     graphics_connect();
 #ifdef CONSOLE
+    vector_mode(1);
     display_prepare(GS_BASE);
 #endif
     STEP(0x19080, 0, 0, 0, 0);
@@ -506,6 +526,7 @@ int main(void)
     sysLv2FsLSeek64(out, 0, 0, &done);
     LOG("port starts at %llx\n", (unsigned long long)__builtin_ppc_get_timebase());
     read_last_stage();
+    patch_load();
     read_disc_path();
     stage(0);
     __asm__ volatile("mr %0,2" : "=r"(toc));

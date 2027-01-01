@@ -144,6 +144,8 @@ static void display_thread(void *unused)
             flip_done();
         }
         (void)blanked;                                      /* the emulator has its own clock for now: picture_thread */
+        if (!(loops % 50))
+            patch_game();
         if (!(loops++ % 2000))
             tell(flips, (u32)blank[1]);
         sleep_us(1000);

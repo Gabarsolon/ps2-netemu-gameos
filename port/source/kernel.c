@@ -67,3 +67,12 @@ int thread_object(u32 thread, u64 *to)
         to[i] = peek(object + 8 * i);
     return 0;
 }
+
+/* Hypervisor call 97 sets a bit of the main processor (HID1, 0x00080000 << 32): vector instructions then count like an SPU
+ * and the PS2. A result that is too large becomes 0x7fffffff, and there is no infinity and no NaN. The emulator turns this on
+ * at its start (0x18f08) and its generated code relies on it. It is one setting for all of GameOS, so it goes off at the end. */
+void vector_mode(int like_ps2)
+{
+    lv2syscall8(10, like_ps2 != 0, 0, 0, 0, 0, 0, 0, 97);
+    LOG("vector mode %d: %llx\n", like_ps2, (unsigned long long)p1);
+}
