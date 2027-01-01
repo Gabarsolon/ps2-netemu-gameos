@@ -7,14 +7,14 @@
 #define GRAPHICS 0xB28A30u
 enum { CONTEXT = 0x00, MEMORY = 0x50, VIDEO = 0x58, CONTROL = 0x60, DRIVER_INFO = 0x68, REPORTS = 0x70, REPORTS_SIZE = 0x78 };
 
-static u32 memory, context;
+static u32 handle, context;
 static u64 video, control, driver_info, reports;
 
 static s32 device_map(u64 *at, u64 *more) { lv2syscall3(675, PTR(at), PTR(more), 8); return (s32)p1; }
-static s32 video_allocate(u32 size) { lv2syscall7(668, PTR(&memory), PTR(&video), size, 0x80000, 0x300000, 15, 8); return (s32)p1; }
+static s32 video_allocate(u32 size) { lv2syscall7(668, PTR(&handle), PTR(&video), size, 0x80000, 0x300000, 15, 8); return (s32)p1; }
 static s32 context_allocate(void)
 {
-    lv2syscall6(670, PTR(&context), PTR(&control), PTR(&driver_info), PTR(&reports), memory, 0x820);
+    lv2syscall6(670, PTR(&context), PTR(&control), PTR(&driver_info), PTR(&reports), handle, 0x820);
     return (s32)p1;
 }
 
@@ -49,7 +49,7 @@ void graphics_connect(void)
         set_high_half(uses_control[i], control);
     set_high_half(uses_reports[0], reports);
     U32(GRAPHICS + CONTEXT) = context;
-    U32(GRAPHICS + MEMORY) = memory;
+    U32(GRAPHICS + MEMORY) = handle;
     U64(GRAPHICS + VIDEO) = video;
     U64(GRAPHICS + CONTROL) = control;
     U64(GRAPHICS + DRIVER_INFO) = driver_info;

@@ -75,7 +75,12 @@ port_trap:
     .irp n,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
     std \n,0x78+8*(\n-13)(1)
     .endr
-    mtctr 3
+    ld 0,64(4)                  /* args[8]: where to keep r1 for emu_leave, or 0 */
+    cmpdi 0,0,0
+    beq 1f
+    mr 11,0
+    std 1,0(11)
+1:  mtctr 3
     mr 11,4
     ld 3,0(11)
     ld 4,8(11)
@@ -89,6 +94,7 @@ port_trap:
     ori 2,2,0x1280
     lis 12,0x75
     bctrl
+.Lemu_call_ends:
     ld 2,0x70(1)
     .irp n,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
     ld \n,0x78+8*(\n-13)(1)
@@ -99,6 +105,11 @@ port_trap:
     ld 0,16(1)
     mtlr 0
     blr
+
+/* void emu_leave(u64 sp): ends the emu_call that stored this sp, from anywhere below it. */
+    FUNCTION(emu_leave)
+    mr 1,3
+    b .Lemu_call_ends
 
 /* void task_switch(u64 *save_sp, u64 new_sp): leaves one task's stack and continues another one where it left. */
     FUNCTION(task_switch)

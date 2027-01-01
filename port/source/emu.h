@@ -34,6 +34,21 @@ extern struct handler { u32 code; } interrupt[INTERRUPTS];
 
 extern u64 port_state[8];
 
+/* files.c, calls.c */
+#define FILE_CALLS 0x20
+int file_call(struct frame *f, u32 number);
+u32 memory(u32 size);
+/* sched.c */
+#define RAW_SPUS 5
+void run_emulator(void) __attribute__((noreturn));
+void kernel(struct frame *f, u32 number);
+u64 msr_of(const struct frame *f);
+void set_msr(const struct frame *f, u64 value);
+int on_main_cpu_thread(const struct frame *f);
+u64 decrementer(void);
+void set_decrementer(u64 value);
+void unknown(const struct frame *f, const char *what, u32 number) __attribute__((noreturn));
+
 void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);

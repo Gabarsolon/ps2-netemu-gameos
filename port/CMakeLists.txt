@@ -10,7 +10,7 @@ string(REPLACE "= 0x10000 +" "= 0x8000000 +" SCRIPT "${SCRIPT}")
 string(REPLACE "ALIGN(256M)" "ALIGN(1M)" SCRIPT "${SCRIPT}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/port.ld" "${SCRIPT}")
 
-add_executable(port source/main.c source/calls.c source/graphics.c source/trap.S)
+add_executable(port source/main.c source/calls.c source/graphics.c source/sched.c source/files.c source/trap.S)
 set_target_properties(port PROPERTIES C_STANDARD 11)
 target_compile_options(port PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wall>)
 target_link_options(port PRIVATE "SHELL:-T ${CMAKE_CURRENT_BINARY_DIR}/port.ld")

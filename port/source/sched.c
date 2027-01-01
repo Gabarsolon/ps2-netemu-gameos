@@ -1,0 +1,422 @@
+/* What the emulator's own kernel did: eight tasks on one thread, the PS2's main CPU on another, interrupts and a timer.
+ *
+ * Tasks. Each waits for a set of event bits. Whenever events were sent, the last task in the table that has one it waits
+ * for continues. Only one task runs at a time and the switch happens inside a kernel call, as in the original; there an
+ * interrupt could also cause one, here the task that was running first reaches its next call.
+ * Interrupts. Every SPU interrupt has its own GameOS thread. "Interrupts off" is a lock that those threads take too. */
+#include <sys/lv2_syscall.h>
+#include <sys/mutex.h>
+#include <sys/sem.h>
+#include <sys/thread.h>
+#include <sys/interrupt.h>
+#include <ppu-asm.h>
+#include "emu.h"
+
+extern void task_switch(u64 *save_sp, u64 new_sp);
+extern u64 emu_call(u32 code, const u64 *args);
+extern void emu_leave(u64 sp) __attribute__((noreturn));
+
+#define MSR 0x8000000000000030ULL
+#define MSR_EE 0x8000ULL
+#define TOP (1ULL << 63)
+
+/* --- contexts: who is executing. Known by the stack, because the emulator changes every register. --- */
+#define STACK 0x10000
+#define CPU_STACK 0x40000
+enum { TASKS = 8, HANDLERS = 16 };
+struct context {
+    int ee;                     /* interrupts on */
+    int depth;                  /* inside an interrupt handler */
+    u64 leave_sp;               /* what kernel call 1 goes back to */
+};
+static struct context boot = {.ee = 1}, cpu = {.ee = 1}, in_handler[HANDLERS];
+static u8 task_stack[TASKS][STACK] __attribute__((aligned(128)));
+static u8 handler_stack[HANDLERS][STACK] __attribute__((aligned(128)));
+static u8 cpu_stack[CPU_STACK] __attribute__((aligned(128)));
+static u32 handlers;
+
+static struct task {
+    const char *name;
+    u32 entry;
+    u64 wait, arrived, result, sp;
+    int blocked;
+    struct context context;
+} task[TASKS] = {                                           /* entries: see 0x18500..0x18a00 */
+    {"SYS", 0x11DB84, 0, 0, 0, 0, 0, {1, 0, 0}},
+    {"VRC", 0x123B70, 0, 0, 0, 0, 0, {1, 0, 0}},
+    {"HDD", 0x12C110, 1ULL << 44, 0, 0, 0, 0, {1, 0, 0}},
+    {"MECHA", 0x135600, 0, 0, 0, 0, 0, {1, 0, 0}},
+    {"UI", 0x262A58, 1ULL << 44, 0, 0, 0, 0, {1, 0, 0}},
+    /* BL2LNK 0xba9ec, BL2MAIN 0xba284 and USB 0xbad80 drive the USB controllers and Bluetooth, which GameOS has. */
+    {"BL2LNK", 0, TOP, 0, 0, 0, 1, {1, 0, 0}},
+    {"BL2MAIN", 0, TOP, 0, 0, 0, 1, {1, 0, 0}},
+    {"USB", 0, TOP, 0, 0, 0, 1, {1, 0, 0}},
+};
+static struct task *current;
+static u64 pending, scheduler_sp;
+static sys_mutex_t interrupts_off[2];                       /* one for each hardware thread of the original */
+static sys_sem_t work;
+
+static int inside(const void *p, const void *area, u32 size) { return PTR(p) - PTR(area) < size; }
+
+static struct context *context_of(const void *sp, int *thread)
+{
+    *thread = 0;
+    if (inside(sp, cpu_stack, sizeof cpu_stack)) {
+        *thread = 1;
+        return &cpu;
+    }
+    if (inside(sp, handler_stack, sizeof handler_stack)) {
+        u32 n = (u32)((PTR(sp) - PTR(handler_stack)) / STACK);
+        *thread = n == 0;                                   /* handler 0 is the main CPU's timer */
+        return &in_handler[n];
+    }
+    return current ? &current->context : &boot;
+}
+
+static void set_ee(struct context *c, int thread, int on)
+{
+    if (c->ee == on || c->depth) {
+        c->ee = on;                                         /* a handler holds the lock until it ends */
+        return;
+    }
+    c->ee = on;
+    if (on)
+        sysMutexUnlock(interrupts_off[thread]);
+    else
+        sysMutexLock(interrupts_off[thread], 0);
+}
+
+int on_main_cpu_thread(const struct frame *f)
+{
+    int thread;
+    context_of(f, &thread);
+    return thread;
+}
+
+u64 msr_of(const struct frame *f)
+{
+    int thread;
+    return MSR | (context_of(f, &thread)->ee ? MSR_EE : 0);
+}
+
+void set_msr(const struct frame *f, u64 value)
+{
+    int thread;
+    struct context *c = context_of(f, &thread);
+    set_ee(c, thread, (value & MSR_EE) != 0);
+}
+
+/* --- tasks --- */
+static void send(u64 bits)
+{
+    __sync_fetch_and_or(&pending, bits);
+    lv2syscall2(94, work, 1);                               /* post */
+}
+
+static s32 wait_for_work(void) { lv2syscall2(92, work, 1000); return (s32)p1; }
+
+static struct task *next_task(void)
+{
+    u64 bits = __sync_fetch_and_and(&pending, 0);
+    struct task *best = NULL;
+    for (u32 i = 0; i < TASKS; i++) {
+        struct task *t = &task[i];
+        t->arrived |= bits;
+        if (!t->blocked && ((t->arrived & t->wait) || !t->wait))
+            best = t;
+    }
+    if (!best)
+        return NULL;
+    best->result = 0;
+    if (best->wait) {
+        best->arrived &= ~TOP;
+        best->result = best->arrived & best->wait;
+        best->arrived &= ~best->wait;
+        best->wait = 0;
+    }
+    return best;
+}
+
+__attribute__((used, noinline)) void task_body(void)
+{
+    u64 args[9] = {0};
+    LOG("task %s starts\n", current->name);
+    emu_call(current->entry, args);
+    LOG("task %s has ended\n", current->name);
+    current->wait = TOP;
+    current->blocked = 1;
+    task_switch(&current->sp, scheduler_sp);
+    leave("a finished task continued");
+}
+
+/* Gives the other tasks a chance; returns when this one continues. */
+static u64 reschedule(int waits)
+{
+    struct task *self = current;
+    struct task *next = next_task();
+    if (!waits && (next == self || !next))
+        return 0;
+    while (!next) {
+        wait_for_work();
+        next = next_task();
+    }
+    if (next != self) {
+        int off = !self->context.ee;
+        if (off)
+            sysMutexUnlock(interrupts_off[0]);
+        current = next;
+        task_switch(&self->sp, next->sp);
+        if (off)
+            sysMutexLock(interrupts_off[0], 0);
+    }
+    return self->result;
+}
+
+/* --- kernel calls --- */
+#define DEADLINE U64(0x933F80 + 0x1B0)
+#define STOPPED_AT U64(0x933F80 + 0x1B8)
+#define STOPS U32(0x933F80 + 0x1C0)
+static u64 clock_offset;
+static u64 now(void) { u64 t; __asm__ volatile("mftb %0" : "=r"(t)); return t + clock_offset; }
+
+u64 decrementer(void) { return DEADLINE - now(); }
+static volatile u64 alarm_at;
+void set_decrementer(u64 value) { alarm_at = now() + (u64)(s64)(s32)value; }
+
+void kernel(struct frame *f, u32 number)
+{
+    int thread;
+    struct context *c = context_of(f, &thread);
+    u64 *r = f->r, bits;
+    switch (number) {
+    case 0:                                                 /* interrupt depth, task and state */
+        r[3] = (u64)c->depth << 56 | (u64)thread << 31 | (c->ee ? MSR_EE : 0);
+        if (!thread && current)
+            r[3] |= (u64)(current - task) << 48;
+        return;
+    case 1:                                                 /* end of an interrupt handler */
+        if (!c->depth)
+            leave("interrupt return outside of a handler");
+        emu_leave(c->leave_sp);
+    case 5:
+        r[3] = msr_of(f);
+        set_ee(c, thread, 0);
+        return;
+    case 6:
+        set_ee(c, thread, (r[3] & MSR_EE) != 0);
+        return;
+    case 7:                                                 /* wait */
+        if (!current || c->depth)
+            leave("wait outside of a task");
+        current->wait = r[3] & ~TOP;
+        r[3] = reschedule(1);
+        return;
+    case 8:                                                 /* send */
+        bits = r[3] & ~(3ULL << 62);
+        send(bits);
+        if (!c->depth && !thread && current && current->context.ee)
+            reschedule(0);
+        return;
+    case 9:                                                 /* take without waiting */
+        bits = r[3] & ~(3ULL << 62);
+        if (!current)
+            leave("event call outside of a task");
+        current->arrived |= __sync_fetch_and_and(&pending, 0);
+        r[3] = current->arrived & bits;
+        current->arrived &= ~bits;
+        return;
+    case 0xC:                                               /* the main CPU's clock */
+        r[15] = now();
+        return;
+    case 0xE:                                               /* stop its timer */
+        if (!STOPS)
+            STOPPED_AT = now();
+        r[3] = STOPPED_AT;
+        STOPS++;
+        return;
+    case 0xF:                                               /* start it, perhaps with an earlier deadline */
+        if (r[7] && (s64)DEADLINE > (s64)r[7])
+            DEADLINE = r[7];
+        if (--STOPS == 0)
+            alarm_at = DEADLINE;
+        return;
+    case 0x10:
+        LOG("the emulator gives up at %x, code %x\n", (unsigned)f->lr - 4, (unsigned)f->r[3]);
+        leave("error in the emulator");
+    case 0x1002:                                            /* after a graphics tile is set; its kernel has no such call */
+        return;
+    default:
+        unknown(f, "kernel call", number);
+    }
+}
+
+/* --- interrupts --- */
+static void run_handler(u32 n, int lock, u32 plug)
+{
+    u64 args[9] = {plug};
+    struct context *c = &in_handler[n];
+    sysMutexLock(interrupts_off[lock], 0);
+    c->depth = 1;
+    c->ee = 0;
+    args[8] = PTR(&c->leave_sp);
+    emu_call(interrupt[plug].code, args);
+    c->depth = 0;
+    sysMutexUnlock(interrupts_off[lock]);
+}
+
+/* Runs the emulator's handler on a stack that context_of knows. */
+struct start { u32 number, plug; };
+static struct start starts[HANDLERS];
+static u64 native_sp[HANDLERS];
+static u32 running[HANDLERS];
+
+__attribute__((used, noinline)) void on_handler_stack(void)
+{
+    int thread;
+    u32 n = (u32)((PTR(__builtin_frame_address(0)) - PTR(handler_stack)) / STACK);
+    (void)thread;
+    run_handler(n, 0, starts[n].plug);
+    u64 unused;
+    task_switch(&unused, native_sp[n]);
+}
+
+/* A stack on which task_switch "returns" into code. */
+static u64 new_stack(u8 *stack, u32 size, void (*code)(void))
+{
+    u64 top = (PTR(stack) + size - 0x100) & ~127ULL, sp = top - 0x2A0;
+    for (u64 a = sp; a < top + 0x80; a += 8)
+        U64((u32)a) = 0;
+    U64((u32)top + 16) = U32((u32)PTR(code));               /* descriptor: 32-bit code address */
+    return sp;
+}
+
+static void interrupt_entry(void *arg)
+{
+    u32 n = (u32)PTR(arg);
+    running[n]++;
+    task_switch(&native_sp[n], new_stack(handler_stack[n], STACK, on_handler_stack));
+    sysInterruptThreadEOI();
+}
+
+static s32 create_tag(u32 spu, u32 class, sys_interrupt_tag_t *tag) { lv2syscall4(150, spu, class, 0, PTR(tag)); return (s32)p1; }
+
+static void connect_interrupts(void)
+{
+    static char name[] = "SPU interrupt";
+    for (u32 spu = 0; spu < RAW_SPUS; spu++)
+        for (u32 class = 0; class <= 2; class += 2) {
+            u32 plug = class ? spu + 1 : spu + 0x48, n = handlers++;
+            sys_ppu_thread_t thread;
+            sys_interrupt_tag_t tag;
+            sys_interrupt_thread_handle_t handle;
+            s32 a, b, c;
+            starts[n].number = n;
+            starts[n].plug = plug;
+            a = create_tag(spu, class, &tag);
+            b = sysThreadCreate(&thread, interrupt_entry, (void *)(uintptr_t)n, 100, 0x4000, THREAD_INTERRUPT, name);
+            c = sysInterruptThreadEstablish(&handle, tag, thread, n);
+            if (a || b || c)
+                LOG("interrupt %x: %x %x %x\n", (unsigned)plug, (unsigned)a, (unsigned)b, (unsigned)c);
+        }
+}
+
+/* --- the PS2's main CPU and its timer --- */
+__attribute__((used, noinline)) void timer_stack(void)
+{
+    u64 args[9] = {0}, unused;
+    struct context *c = &in_handler[0];
+    for (;;) {
+        args[8] = PTR(&c->leave_sp);
+        emu_call(0x4C49C, args);
+        task_switch(&unused, native_sp[0]);
+    }
+}
+
+static void timer_thread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        s64 left = (s64)(alarm_at - now());
+        if (left > 0 || STOPS) {
+            u64 us = left > 0 ? (u64)left / 80 : 20;
+            lv2syscall1(141, us > 200 ? 200 : us < 20 ? 20 : us);
+            continue;
+        }
+        sysMutexLock(interrupts_off[1], 0);
+        if (!STOPS && (s64)(alarm_at - now()) <= 0) {
+            alarm_at = now() + 0x7FFFFFFF;
+            in_handler[0].depth = 1;
+            running[0]++;
+            task_switch(&native_sp[0], new_stack(handler_stack[0], STACK, timer_stack));
+            in_handler[0].depth = 0;
+        }
+        sysMutexUnlock(interrupts_off[1]);
+    }
+}
+
+static u64 cpu_native_sp;
+__attribute__((used, noinline)) void cpu_body(void)
+{
+    u64 args[9] = {0}, unused;
+    LOG("main CPU thread starts\n");
+    emu_call(0x4289C, args);
+    emu_call(0x1F354, args);
+    LOG("main CPU thread runs\n");
+    emu_call(0x11D9E4, args);
+    LOG("main CPU thread has ended\n");
+    task_switch(&unused, cpu_native_sp);
+}
+
+static void cpu_thread(void *arg)
+{
+    (void)arg;
+    port_state[2] = port_state[1];
+    task_switch(&cpu_native_sp, new_stack(cpu_stack, CPU_STACK, cpu_body));
+    sysThreadExit(0);
+}
+
+/* Says what runs, for the log. */
+static void watch(void *arg)
+{
+    (void)arg;
+    for (u32 n = 0; n < 6; n++) {
+        lv2syscall1(141, 2000000);
+        LOG("[now: task %s, pending %x%08x, timer %u, interrupts", current ? current->name : "none", (unsigned)(pending >> 32),
+            (unsigned)pending, (unsigned)running[0]);
+        for (u32 i = 1; i < handlers; i++)
+            LOG(" %x:%u", (unsigned)starts[i].plug, (unsigned)running[i]);
+        for (u32 i = 0; i < 5; i++)
+            LOG(" | %s waits %x%08x has %x%08x", task[i].name, (unsigned)(task[i].wait >> 32), (unsigned)task[i].wait,
+                (unsigned)(task[i].arrived >> 32), (unsigned)task[i].arrived);
+        LOG("]\n");
+    }
+    sysThreadExit(0);
+}
+
+void run_emulator(void)
+{
+    sys_mutex_attr_t attr;
+    sys_sem_attr_t sem = {.attr_protocol = 2, .attr_pshared = 0x200, .name = "events"};
+    sys_ppu_thread_t thread;
+    sysMutexAttrInitialize(attr);
+    for (u32 i = 0; i < 2; i++)
+        if (sysMutexCreate(&interrupts_off[i], &attr))
+            leave("no lock");
+    if (sysSemCreate(&work, &sem, 0, 0x7FFFFFFF))
+        leave("no semaphore");
+    port_state[3] = PTR(cpu_stack);
+    port_state[4] = PTR(cpu_stack) + sizeof cpu_stack;
+    clock_offset = 0;
+    alarm_at = now() + 0x7FFFFFFF;
+    for (u32 i = 0; i < TASKS; i++)
+        task[i].sp = new_stack(task_stack[i], STACK, task_body);
+    handlers = 1;
+    connect_interrupts();
+    sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
+    sysThreadCreate(&thread, timer_thread, NULL, 200, 0x4000, 0, (char *)"timer");
+    sysThreadCreate(&thread, cpu_thread, NULL, 1001, 0x4000, 0, (char *)"main CPU");
+    current = next_task();
+    task_switch(&scheduler_sp, current->sp);
+    leave("all tasks have ended");
+}

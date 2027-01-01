@@ -1,0 +1,119 @@
+/* Files. The emulator has its own driver for the hard disk's file system (0x1eb800..0x1ed960) under a small interface.
+ * Here GameOS does the work behind the same interface. Paths start at the root of the hard disk. */
+#include <string.h>
+#include <sys/file.h>
+#include <lv2/sysfs.h>
+#include "emu.h"
+
+enum { FILES = 8 };                                         /* the emulator's own limit */
+static struct { int open, directory; s32 fd; } file[FILES];
+
+static void full_path(char *to, const char *path)
+{
+    strcpy(to, strncmp(path, "/dev_", 5) ? "/dev_hdd0" : "");
+    strncat(to, path, 1000);
+}
+
+static s64 file_open(const char *path)
+{
+    char name[1040];
+    s32 r, n = 0;
+    while (n < FILES && file[n].open)
+        n++;
+    if (n == FILES)
+        return -6;
+    full_path(name, path);
+    sysFSStat stat;
+    r = sysLv2FsStat(name, &stat);
+    if (!r) {
+        file[n].directory = (stat.st_mode & 0170000) == 0040000;
+        r = file[n].directory ? sysLv2FsOpenDir(name, &file[n].fd) : sysLv2FsOpen(name, SYS_O_RDWR, &file[n].fd, 0, NULL, 0);
+        if (r && !file[n].directory)
+            r = sysLv2FsOpen(name, SYS_O_RDONLY, &file[n].fd, 0, NULL, 0);
+    }
+    LOG("    file %s: %x\n", name, (unsigned)r);
+    if (r)
+        return -2;
+    file[n].open = 1;
+    return n;
+}
+
+static s64 file_transfer(u64 n, u64 offset, void *at, s32 size, int write)
+{
+    u64 done = 0;
+    s32 r;
+    if (n >= FILES || !file[n].open || file[n].directory)
+        return -3;
+    r = sysLv2FsLSeek64(file[n].fd, offset, 0, &done);
+    done = 0;
+    if (!r)
+        r = write ? sysLv2FsWrite(file[n].fd, at, size, &done) : sysLv2FsRead(file[n].fd, at, size, &done);
+    if (r)
+        LOG("    file %u, %x bytes at %x%08x: %x\n", (unsigned)n, (unsigned)size, (unsigned)(offset >> 32), (unsigned)offset,
+            (unsigned)r);
+    return r ? -5 : (s64)done;
+}
+
+static s64 file_stat(u64 n, u32 to)
+{
+    sysFSStat stat;
+    if (n >= FILES || !file[n].open || file[n].directory || sysLv2FsFStat(file[n].fd, &stat))
+        return -3;
+    memset((void *)(uintptr_t)to, 0, 0x30);
+    U64(to + 0x18) = stat.st_mtime;
+    U64(to + 0x28) = stat.st_size;
+    return 0;
+}
+
+/* One directory entry in the layout of the disk: number, length of the entry, type, length of the name, name. */
+static s64 file_next(u64 n, u32 to)
+{
+    sysFSDirent entry;
+    u64 got = 0;
+    if (n >= FILES || !file[n].open || !file[n].directory)
+        return -9;
+    if (sysLv2FsReadDir(file[n].fd, &entry, &got) || !got)
+        return 0;
+    u32 length = strlen(entry.d_name), total = (8 + length + 4) & ~3u;
+    U32(to) = 1;
+    U32(to + 4) = total << 16 | (entry.d_type == 1 ? 4u : 8u) << 8 | length;
+    strcpy((char *)(uintptr_t)(to + 8), entry.d_name);
+    return total;
+}
+
+static s64 file_close(u64 n)
+{
+    if (n >= FILES || !file[n].open)
+        return -3;
+    file[n].directory ? sysLv2FsCloseDir(file[n].fd) : sysLv2FsClose(file[n].fd);
+    file[n].open = 0;
+    return 0;
+}
+
+/* What 0x12be04 leaves for the hard disk task, without the disk itself. */
+static void disk_setup(void)
+{
+    u32 object = 0x241C850, buffer = memory(0x100000), iop = memory(0x20000);
+    memset((void *)(uintptr_t)(object + 8), 0, 0xAB8);
+    U32(object + 0x54) = 0xFFFFFFFFu;
+    U64(object + 0x38) = (u64)-1;
+    U64(object + 0x20) = buffer;
+    U64(object + 0x28) = buffer;
+    U64(object + 0xBC0) = iop;
+    U64(object + 0xBC8) = iop + 0x10000;
+}
+
+int file_call(struct frame *f, u32 number)
+{
+    u64 *r = f->r;
+    switch (number) {
+    case FILE_CALLS + 0: r[3] = file_open((const char *)(uintptr_t)r[4]); return 1;
+    case FILE_CALLS + 1: r[3] = file_close((u32)r[3]); return 1;
+    case FILE_CALLS + 2: r[3] = file_transfer((u32)r[3], r[4], (void *)(uintptr_t)r[5], (s32)r[6], 0); return 1;
+    case FILE_CALLS + 3: r[3] = file_transfer((u32)r[3], r[4], (void *)(uintptr_t)r[5], (s32)r[6], 1); return 1;
+    case FILE_CALLS + 4: r[3] = file_stat((u32)r[3], (u32)r[4]); return 1;
+    case FILE_CALLS + 5: r[3] = file_next((u32)r[3], (u32)r[4]); return 1;
+    case FILE_CALLS + 6: disk_setup(); r[3] = 1; return 1;
+    }
+    return 0;
+}

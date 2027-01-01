@@ -10,14 +10,7 @@ static u32 site_of(const struct frame *f)
     return at + (((s32)(word << 6)) >> 6 & ~3) - 4;
 }
 
-/* The emulator tells its two hardware threads apart. The one for the PS2's main CPU has its own stack area. */
-static int on_main_cpu_thread(const struct frame *f)
-{
-    u64 at = PTR(f);
-    return at >= port_state[3] && at < port_state[4];
-}
-
-static void unknown(const struct frame *f, const char *what, u32 number)
+void unknown(const struct frame *f, const char *what, u32 number)
 {
     LOG("%s %u at %x, called from %x: %x %x %x %x %x\n", what, (unsigned)number, (unsigned)site_of(f), (unsigned)f->lr,
         (unsigned)f->r[3], (unsigned)f->r[4], (unsigned)f->r[5], (unsigned)f->r[6], (unsigned)f->r[7]);
@@ -82,6 +75,15 @@ static void hypervisor(struct frame *f, u32 number)
 }
 
 /* --- functions of the old kernel (REPLACED in tools/kcalls.py) --- */
+u32 memory(u32 size)
+{
+    u32 at = 0;
+    lv2syscall3(348, (size + 0xFFFF) & ~0xFFFFu, 0x200, PTR(&at));
+    if ((s32)p1 || !at)
+        leave("no memory");
+    return at;
+}
+
 static void replaced(struct frame *f, u32 number)
 {
     u64 *r = f->r;
@@ -125,24 +127,19 @@ static void replaced(struct frame *f, u32 number)
         }
         r[3] = 0;
         return;
+    case 13: {                                              /* memory: name, size, where to put both addresses */
+        u32 at = memory((u32)r[4]);
+        LOG("  memory \"%s\", %x bytes at %x\n", (char *)(uintptr_t)r[3], (unsigned)r[4], (unsigned)at);
+        U64((u32)r[5]) = at;
+        U64((u32)r[6]) = at;
+        return;
+    }
     case 11:                                                /* the address of the next SPU */
         r[4] = r[4] == 0xE0400000u ? SPU_SHADOW : r[4] + 0x100000;
         return;
     default:
-        unknown(f, "old kernel function", number);
-    }
-}
-
-static void kernel(struct frame *f, u32 number)
-{
-    switch (number) {
-    case 0x10:
-        LOG("the emulator gives up at %x, code %x\n", (unsigned)f->lr - 4, (unsigned)f->r[3]);
-        leave("error in the emulator");
-    case 0x1002:                                            /* after a graphics tile is set; its kernel has no such call */
-        return;
-    default:
-        unknown(f, "kernel call", number);
+        if (!file_call(f, number))
+            unknown(f, "old kernel function", number);
     }
 }
 
@@ -164,15 +161,30 @@ void port_dispatch(struct frame *f)
     if (word < 0x4000)
         unknown(f, "low function", word);
     switch (word >> 1 & 0x3FF) {
-    case 83:                                               /* mfmsr: interrupts on, address translation on */
-        f->r[target] = 0x8000000000008030ULL;
+    case 83:                                               /* mfmsr */
+        f->r[target] = msr_of(f);
         return;
-    case 339:                                              /* mfspr */
-        if ((word >> 11 & 0x3FF) == (136 >> 5 | (136 & 31) << 5)) {
-            f->r[target] = 0x80000000u | (u32)on_main_cpu_thread(f) << 30;  /* which hardware thread runs this */
+    case 146: case 178:                                    /* mtmsr, mtmsrd */
+        set_msr(f, f->r[target]);
+        return;
+    case 339: {                                            /* mfspr */
+        u32 number = (word >> 16 & 31) | (word >> 6 & 0x3E0);
+        if (number == 136) {                               /* which hardware thread runs this */
+            f->r[target] = 0x80000000u | (u32)on_main_cpu_thread(f) << 30;
+            return;
+        }
+        if (number == 22) {
+            f->r[target] = decrementer();
             return;
         }
         unknown(f, "register read", word);
+    }
+    case 467:                                              /* mtspr */
+        if (((word >> 16 & 31) | (word >> 6 & 0x3E0)) == 22) {
+            set_decrementer(f->r[target]);
+            return;
+        }
+        unknown(f, "register write", word);
     default:
         unknown(f, "instruction", word);
     }

@@ -58,7 +58,7 @@ u64 port_state[8] __attribute__((aligned(16)));
 extern u64 emu_call(u32 code, const u64 *args);
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d)
 {
-    u64 args[8] = {a, b, c, d, 0, 0, 0, 0};
+    u64 args[9] = {a, b, c, d, 0, 0, 0, 0, 0};
     return emu_call(code, args);
 }
 
@@ -251,5 +251,6 @@ int main(void)
     LOG("constructors done\n");
     set_up();
     set_up_2();
+    run_emulator();
     leave("end of what exists");
 }
