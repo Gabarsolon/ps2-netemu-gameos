@@ -178,6 +178,14 @@ static void replaced(struct frame *f, u32 number)
         U64((u32)r[6]) = at;
         return;
     }
+    case 23: {                                              /* message in an SPU's interrupt mailbox: address of the SPU in r29 */
+        u32 message = 0;
+        s32 e = raw_spu(163, ((u32)r[29] - SPU_LS(0)) >> 20, PTR(&message), 0);
+        if (e)
+            LOG("interrupt mailbox of %x: %x\n", (unsigned)r[29], (unsigned)e);
+        r[0] = message;
+        return;
+    }
     case 22: return;                                        /* swap of video decoder and second back end */
     case 19: r[4] = spu_address((u32)r[11]); return;        /* local store; the value is the number << 20 */
     case 20: r[11] = spu_address((u32)r[9]) + 0x40000; return; /* its registers */
@@ -244,8 +252,11 @@ static void dispatch(struct frame *f)
 struct trap_note last_trap[2];
 
 /* Called by port_trap. The stub, not port_trap, saves and restores r0, in a place of its own. */
+volatile u32 shutting_down;
 void port_dispatch(struct frame *f)
 {
+    while (shutting_down)                                   /* the SPUs are about to go: nobody may touch them any more */
+        sleep_us(1000000);
     f->r[0] = f->r0;
     struct trap_note *note = &last_trap[on_main_cpu_thread(f) != 0];        /* test help */
     note->lr = (u32)f->lr;

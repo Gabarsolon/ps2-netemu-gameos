@@ -91,6 +91,18 @@ void dump_spus(void)
 /* The graphics chip must let go of the local stores before the SPUs go back to GameOS. */
 static void clean_up(void)
 {
+    for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
+        for (u32 class = 0; class <= 2; class++) {
+            lv2syscall3(151, n, class, 0);                                  /* interrupt mask: none */
+        }
+    shutting_down = 1;
+    LOG("threads stop\n");
+    sleep_us(20000);
+    for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
+        *(volatile u32 *)(uintptr_t)(SPU_LS(n) + 0x4401C) = 0;              /* run control: stop */
+    sleep_us(20000);
+    for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
+        LOG("SPU %u stopped: %x\n", (unsigned)n, (unsigned)U32(SPU_LS(n) + 0x44024));
     stop_fault_reports();
     LOG("graphics: %x\n", (unsigned)graphics_close());
     for (u32 n = 0; n < spus; n++) {

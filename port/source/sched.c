@@ -342,6 +342,7 @@ static void interrupt_entry(void *arg)
 
 static s32 create_tag(u32 spu, u32 class, sys_interrupt_tag_t *tag) { lv2syscall4(150, spu, class, 0, PTR(tag)); return (s32)p1; }
 
+static sys_ppu_thread_t handler_thread[HANDLERS], tasks_id;
 static void connect_interrupts(void)
 {
     static char name[] = "SPU interrupt";
@@ -357,6 +358,7 @@ static void connect_interrupts(void)
             a = create_tag(spu, class, &tag);
             b = sysThreadCreate(&thread, interrupt_entry, (void *)(uintptr_t)n, 100, 0x4000, THREAD_INTERRUPT, name);
             c = sysInterruptThreadEstablish(&handle, tag, thread, n);
+            handler_thread[n] = thread;
             if (a || b || c)
                 LOG("interrupt %x: %x %x %x\n", (unsigned)plug, (unsigned)a, (unsigned)b, (unsigned)c);
         }
@@ -378,6 +380,8 @@ static void timer_thread(void *arg)
 {
     (void)arg;
     for (;;) {
+        while (shutting_down)
+            sleep_us(1000000);
         s64 left = (s64)(alarm_at - now());
         if (left > 0 || STOPS) {
             u64 us = left > 0 ? (u64)left / 80 : 20;
@@ -480,6 +484,16 @@ void sample_cpu(void)
         log_registers(object + 19);
         save("/dev_hdd0/tmp/port_thread.bin", PTR(object), sizeof object);
     }
+    handler_thread[0] = tasks_id;
+    for (u32 n = 0; n < HANDLERS; n++)                      /* the same for the tasks and the threads that answer the SPUs */
+        if (handler_thread[n] && !thread_object((u32)handler_thread[n], object) && (object[171] || n < 3)) {
+            LOG("%s %x, thread %x: last exception type %x at %llx, state %x at %llx, lr %llx, ctr %llx\n", n ? "interrupt" : "tasks", (unsigned)starts[n].plug,
+                (unsigned)handler_thread[n], (unsigned)(object[170] >> 32), (unsigned long long)object[171],
+                (unsigned)(object[7] >> 32), (unsigned long long)object[55], (unsigned long long)object[53], (unsigned long long)object[54]);
+            log_registers(object + 19);
+        }
+    LOG("request of the IOP program: %08x %08x %08x %08x\n", (unsigned)U32(SPU_LS(0) + 0x2C090), (unsigned)U32(SPU_LS(0) + 0x2C094),
+        (unsigned)U32(SPU_LS(0) + 0x2C098), (unsigned)U32(SPU_LS(0) + 0x2C09C));
     static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};
     save("/dev_hdd0/tmp/port_code.bin", code[0].from, code[0].size);
     save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);
@@ -777,6 +791,7 @@ void run_emulator(void)
 #ifdef TRAP_AT                                              /* test help for RPCS3: who comes here, and with what registers */
     U32(TRAP_AT) = 0x7FE00008;
 #endif
+    sysThreadGetId(&tasks_id);
     sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
     sysThreadCreate(&thread, picture_thread, NULL, 150, 0x4000, 0, (char *)"pictures");
 #ifndef CONSOLE

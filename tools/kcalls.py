@@ -42,6 +42,7 @@ FIXES.update({a: (0x4082FFF8, 0x60000000) for a in (0x125C0C, 0x125CBC, 0x125DC0
 # Instructions that the port carries out itself: the stub returns behind them.
 SITES = {0x113134: 19, 0x113468: 20, 0x113474: 21,     # address of SPU 6 or 7 from its number
          0x195F4: 11,                       # next SPU's address while the SPU programs are copied
+         0x114970: 23,                      # an SPU program's message, from the privileged interrupt mailbox
          0x1356B8: 14}                      # path of the disc image, just before it is opened
 NEVER = ((0x16000, 0x16E74), (0x16E74, 0x18F88), (0x1183A8, 0x118850))
 TRAP = 0x7FE00008

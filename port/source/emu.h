@@ -17,6 +17,7 @@
 #define RING_BASE 0x89000000u       /* 16 MiB of drawing data for VU1 */
 #define SPU_SHADOW 0x7F000000u      /* SPUs without a raw SPU, see PLACE in tools/spuaddr.py */
 #define GS_BASE 0xB4000000u
+extern volatile u32 shutting_down;     /* set by clean_up in main.c, stops all threads of the emulator */
 #define SPU_LS(n) (0xE0000000u + (n) * 0x100000u)
 
 /* Registers of the emulator at a redirected instruction. trap.S fills it and loads it again afterwards. */
