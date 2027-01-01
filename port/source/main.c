@@ -160,7 +160,10 @@ static const struct { u32 at, block; } view[] = {
     {EE_BASE + 0x70000000, SCRATCH},
     {IOP_BASE, IOP_RAM},            {IOP_BASE + 0x1F800000, IOP_SPAD}, {IOP_BASE + 0x1FC00000, EE_ROM},
     {SPU2_BASE, SPU2_RAM},          {SPU2_BASE + 0x200000, SPU2_RAM},  {SOUND_BASE, SOUND},
-    {0x91000000, VU0_DATA},         {GS_BASE, GS_MEM},             {RING_BASE, RING},
+    /* VU0 sees VU1's registers behind its data memory. The real ones are in the VU1 program's local store; here VU0 gets
+     * plain memory, the free start of its own block. The PS2's kernel only clears them. To do for games that use them. */
+    {0x91000000, VU0_DATA},         {0x91010000, VU0_DATA},
+    {GS_BASE, GS_MEM},             {RING_BASE, RING},
     {SPU_SHADOW, SPU5}, {SPU_SHADOW + 0x100000, SPU6}, {SPU_SHADOW + 0x200000, SPU7},
 };
 

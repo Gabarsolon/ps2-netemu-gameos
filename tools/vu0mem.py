@@ -9,8 +9,8 @@ times behind it. The same memory is at 0x11004000 for the EE. A process has no p
   0x91010000   VU1's registers for VU0 code. Stays unmapped: the fault handler has to do these accesses.
   0x11004000   stays unmapped too. Handlers like those for VU1's data memory do the accesses of the EE.
 
-Generated code makes the offset with "rlwinm rX,rY,4,17,27", which keeps 0x7ff0. A second rlwinm now clears the two bits
-that select a repeat, 0x3000. 0x4000 stays and carries into the next page.
+Generated code makes the offset with "rlwinm rX,rY,4,17,27", which keeps 0x7ff0. Another rlwinm in front of it now clears the
+two bits that select a repeat, 0x3000. 0x4000 stays and carries into the next page.
 VIF0 merges its offset, always below 0x1000, with "oris rX,rY,0x3000 ; clrldi rZ,rX,32". The clrldi does nothing there
 and becomes "ori rZ,rX,0xc000".
 """
@@ -58,11 +58,14 @@ class Patch:
 
     def fold(self):
         call = lambda at: r.branch(at, RLWINM, 1)
+        # The mask with the hole goes first. It wraps around, and in 64-bit mode that copies the word into the upper half of
+        # the register. The plain mask behind it clears the upper half.
         helper = self.code([
             0x7C0802A6, 0xF8010010, 0xF821FF81, 0xF8610070,     # mflr r0; std r0,16(r1); stdu r1,-128(r1); std r3,112(r1)
+            addi(6, 0, 20), addi(7, 0, 17),                     # rlwinm rX,rY,4,20,17
             call, 0x60000000,
             0xE8610070, 0x7C641B78,                             # ld r3,112(r1); mr r4,r3
-            addi(5, 0, 0), addi(6, 0, 20), addi(7, 0, 17),      # rlwinm rX,rX,0,20,17
+            addi(5, 0, 0), addi(6, 0, 17), addi(7, 0, 27),      # rlwinm rX,rX,0,17,27
             call, 0x60000000,
             0x38210080, 0xE8010010, 0x7C0803A6, 0x4E800020])    # addi r1,r1,128; ld r0,16(r1); mtlr r0; blr
         sites = []

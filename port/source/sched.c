@@ -470,6 +470,16 @@ void sample_cpu(void)
             (unsigned)last_trap[0].count, (unsigned)last_trap[0].lr, (unsigned)last_trap[0].r11, (int)last_trap[0].inside);
         sleep_us(3000);
     }
+    static u64 object[192];                                 /* an exception ends a thread without a word */
+    if (!thread_object((u32)cpu_id, object)) {
+        LOG("last exception of the main CPU thread: type %x at %llx; PS2 program %llx, block check %llx\n", (unsigned)(object[170] >> 32),
+            (unsigned long long)object[171], (unsigned long long)object[19 + 14], (unsigned long long)object[19 + 15]);
+        LOG("main CPU thread %x: object of %x, state %x, at %llx, MSR %llx, lr %llx, ctr %llx, cr %llx\n", (unsigned)cpu_id, (unsigned)(object[4]),
+            (unsigned)(object[7] >> 32), (unsigned long long)object[55], (unsigned long long)object[56], (unsigned long long)object[53],
+            (unsigned long long)object[54], (unsigned long long)object[51]);
+        log_registers(object + 19);
+        save("/dev_hdd0/tmp/port_thread.bin", PTR(object), sizeof object);
+    }
     static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};
     save("/dev_hdd0/tmp/port_code.bin", code[0].from, code[0].size);
     save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);

@@ -62,6 +62,7 @@ s32 graphics_close(void);
 void sleep_us(u32 us);
 void dump_spus(void);
 void dump_stacks(void);
+int thread_object(u32 thread, u64 *to);                      /* kernel.c, 1536 bytes */
 struct trap_note { u32 lr, r11, count; s32 inside; };        /* last trap of the other thread, of the main CPU's */
 extern struct trap_note last_trap[2];
 void sample_cpu(void);

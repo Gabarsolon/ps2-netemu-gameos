@@ -52,3 +52,18 @@ s32 map_local_store(u32 context, u32 io, u32 address, u32 size, u64 flags)
     return (s32)p1;
 }
 #endif
+
+/* Test help: copies the kernel's object of a thread, which it does not clear when the thread ends. At 152: the registers
+ * of the thread, as call 58 gives them. */
+#define THREAD_TABLE (KERNEL + 0x37DE28)
+#define THREAD_SIZE 1536
+int thread_object(u32 thread, u64 *to)
+{
+    u64 table = peek(THREAD_TABLE), object;
+    if (table >> 60 != 8 || (object = peek(table + 24)) >> 60 != 8)
+        return -1;
+    object += (thread & 0xFFFF) * THREAD_SIZE;
+    for (u32 i = 0; i < THREAD_SIZE / 8; i++)
+        to[i] = peek(object + 8 * i);
+    return 0;
+}
