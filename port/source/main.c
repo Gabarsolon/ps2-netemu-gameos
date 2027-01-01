@@ -293,6 +293,7 @@ static void end_of_trial(void *unused)
     /* A command from the PC (a file) ends the run early: "r" starts the program again, with whatever has been uploaded since,
      * "q" goes back to the XMB. An upper case letter saves the dumps first. */
     char command = 0;
+    sysLv2FsUnlink(COMMAND_FILE);           /* what nobody has read in an earlier run */
     for (u32 quarter = 0; !command && (seconds == 999 || quarter < seconds * 4); quarter++) {
         sleep_us(250000);
         if (!sysLv2FsOpen(COMMAND_FILE, SYS_O_RDONLY, &file, 0, NULL, 0)) {

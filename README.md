@@ -20,6 +20,8 @@ The port changes kernel memory while it runs (never the flash) and talks to the 
 with Cobra**, and it stops when it does not find that kernel. A test version can freeze the console, so you need to be able to
 switch it off by hand. Use it at your own risk.
 
+It does not work on HEN: HEN ignores one of the kernel changes that the port needs (read in its source, not tried).
+
 You also need webMAN MOD, which has to be running for discs in the drive.
 
 ## Install
@@ -39,12 +41,11 @@ No Sony files are included. You make `PORT.SELF` from the emulator of your own c
 - **From an image:** write its path into `USRDIR/port.disc`, for example `/PS2ISO/My Game.iso` for `/dev_hdd0/PS2ISO/My Game.iso`.
   A PS2 DVD in the drive wins over the image.
 - **Memory card:** every game gets its own, `/dev_hdd0/savedata/vmc/<name>.VM2`. The game offers to format it.
+- **Controllers:** the first one to press a button is controller 1. The emulator's menu can change the numbers.
 - **L3 + R3** opens the emulator's menu. **The PS button**, or L1 + R1 + Select + Start for a second, goes back to the XMB.
 
 ## Known problems
 
-- Leaving the emulator's menu can freeze the game.
-- After webMAN's virtual gamepad has been used, the real one can end up as controller 2.
 - Sometimes the console freezes while the program loads.
 - Small gaps in the sound, and videos that run too slowly.
 

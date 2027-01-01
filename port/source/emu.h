@@ -83,6 +83,7 @@ void handle_lost_interrupts(void);
 #define DRIVE_FOLDER "/DRIVE/"                              /* drive.c: a disc in the drive looks like a file in this folder */
 int drive_start(char *path, u32 size);
 void drive_stop(void);
+s32 ask_webman(const char *page);
 s64 drive_read(u64 offset, void *at, s32 size);
 u64 drive_size(void);
 void log_drive_reads(void);
@@ -108,6 +109,7 @@ s32 graphics_map_once(u32 io, u32 address, u32 size);
 void graphics_unmap_once(u32 io, u32 size);
 u32 context_number(void);
 void audio_start(void);                                     /* audio.c */
+void pads_swap(u32 from, u32 to);                            /* pads.c */
 void pads_start(void);                                      /* pads.c */
 void display_start(void);                                   /* display.c */
 void display_mode_changed(void);

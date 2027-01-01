@@ -14,6 +14,8 @@
 
 #define DRIVE 0x0101000000000006ULL
 enum { SECTOR = 2048, PART = 16, PART_SIZE = PART * SECTOR, AHEAD = 12, MOST_PARTS = 64, NONE = -1 };
+/* GameOS needs memory of its own for a read. Without it every read of more than a few sectors ends with 80010001. */
+enum { RESERVE = 0x60000 };
 enum { PS2_DVD = 0xFF61, PS2_CD = 0xFF60 };
 
 static u32 handle, sectors, parts;
@@ -31,30 +33,33 @@ static u64 ticks(void) { u64 t; __asm__ volatile("mftb %0" : "=r"(t)); return t;
 static u32 us(u64 since) { return (u32)((ticks() - since) * 10 / 798); }
 
 /* The XMB's profile for discs, 0x29, by way of webMAN's system call page. */
-static s32 ask_webman(void)
+#define DISC_PROFILE "/syscall.ps3?864|0x5004|0x29"
+
+/* Opens one of webMAN's pages. Returns when webMAN has done what the page is for. */
+s32 ask_webman(const char *page)
 {
-    static const char request[] = "GET /syscall.ps3?864|0x5004|0x29 HTTP/1.0\r\n\r\n";
-    static char answer[2048];
+    char request[96], answer[512];
+    u32 length = (u32)snprintf(request, sizeof request, "GET %s HTTP/1.0\r\n\r\n", page);
     struct { u8 length, family; u16 port; u32 address; u8 zero[8]; } to = {16, 2, 80, 0x7F000001, {0}};
     struct { s64 seconds, us; } limit = {4, 0};
     u64 start = ticks();
     s32 s, r;
     { lv2syscall3(713, 2, 1, 0); s = (s32)p1; }
     if (s < 0) {
-        LOG("drive: no socket: %x\n", (unsigned)s);
+        LOG("webMAN: no socket: %x\n", (unsigned)s);
         return s;
     }
     { lv2syscall5(711, s, 0xFFFF, 0x1006, PTR(&limit), sizeof limit); }    /* time limit for answers */
     { lv2syscall3(702, s, PTR(&to), sizeof to); r = (s32)p1; }
     if (r >= 0) {
-        { lv2syscall6(710, s, PTR(request), sizeof request - 1, 0, 0, 0); r = (s32)p1; }
+        { lv2syscall6(710, s, PTR(request), length, 0, 0, 0); r = (s32)p1; }
         for (s32 n = r; n > 0;) {                           /* the call is done when the page ends */
             lv2syscall6(707, s, PTR(answer), sizeof answer, 0, 0, 0);
             n = (s32)p1;
         }
     }
     { lv2syscall1(714, s); }
-    LOG("drive: webMAN asked: %x, %u us\n", (unsigned)r, (unsigned)us(start));
+    LOG("webMAN asked for %s: %x, %u us\n", page, (unsigned)r, (unsigned)us(start));
     return r < 0 ? r : 0;
 }
 
@@ -82,7 +87,7 @@ static s32 read_surely(u32 sector, u32 count, void *to)
             return 0;
         LOG("drive: sector %u: %x\n", (unsigned)sector, (unsigned)r);
         if (!(tries % 3))
-            ask_webman();
+            ask_webman(DISC_PROFILE);
         else
             sleep_us(300000);
     }
@@ -245,6 +250,7 @@ static int read_serial(char *serial, u32 size)
 int drive_start(char *path, u32 size)
 {
     static u8 info[64] __attribute__((aligned(16)));
+    struct { u32 total, free; } memory = {0, 0};
     u32 real = 0, used = 0, other = 0, at = 0;
     char serial[32];
     sys_mutex_attr_t mutex = {.attr_protocol = SYS_MUTEX_PROTOCOL_PRIO, .attr_recursive = SYS_MUTEX_ATTR_NOT_RECURSIVE,
@@ -259,23 +265,27 @@ int drive_start(char *path, u32 size)
     { lv2syscall4(600, DRIVE, 0, PTR(&handle), 0); if ((s32)p1) return 0; }
     { lv2syscall2(609, DRIVE, PTR(info)); if ((s32)p1) return 0; }
     sectors = U32(PTR(info) + 0x2C);
-    ask_webman();
+    ask_webman(DISC_PROFILE);
     if (U32(PTR(info) + 0x30) != SECTOR || !sectors || !read_serial(serial, sizeof serial)) {
         sectors = 0;
         lv2syscall1(601, handle);
         return 0;
     }
     for (parts = MOST_PARTS; parts >= 16 && !at; parts /= 2) {
-        lv2syscall3(348, parts * PART_SIZE, 0x200, PTR(&at));
-        if (!(s32)p1 && at)
+        { lv2syscall3(348, parts * PART_SIZE, 0x200, PTR(&at)); if ((s32)p1) at = 0; }
+        { lv2syscall1(352, PTR(&memory)); }
+        if (at && memory.free >= RESERVE)
             break;
-        at = 0;
+        if (at && parts > 16) { lv2syscall1(349, at); }
+        if (parts > 16)
+            at = 0;
     }
     if (!at || sysMutexCreate(&lock, &mutex) || sysSemCreate(&work, &sem, 0, 0x7FFFFFFF)) {
         LOG("drive: no memory\n");
         sectors = 0;
         return 0;
     }
+    LOG("drive: %u KiB cache, %u KiB of memory left\n", (unsigned)(parts * PART_SIZE >> 10), (unsigned)(memory.free >> 10));
     cache = (u8 *)(uintptr_t)at;
     for (u32 i = 0; i < parts; i++)
         part[i].number = NONE;

@@ -42,6 +42,49 @@ static void fill(u8 *to, const u16 *button)
         MENU_BUTTONS = (u32)now[4] << 8 | now[3];
 }
 
+/* Which player a gamepad is. The first one to press a button becomes player 1, whatever number GameOS gave it: webMAN's
+ * virtual gamepad stays connected after its use and would keep the first place. */
+static s32 player[PADS];
+
+static u32 players(void)
+{
+    u32 used = 0;
+    for (u32 n = 0; n < PADS; n++)
+        if (player[n] >= 0)
+            used |= 1u << player[n];
+    return used;
+}
+
+/* The first one always counts as connected, or the emulator stops the game and asks for a pad. */
+static void tell_players(void)
+{
+    u32 used = players() | 1;
+    records[CONNECTED] = (u8)used;
+    records[COUNT] = (u8)__builtin_popcount(used);
+}
+
+/* The original (0xbcb98) swaps the records and then sets the lights of both gamepads through its own USB code, which waits for
+ * ever here. The pad's thread does the change, so that nothing is filled in between. */
+static volatile u32 swap_wanted;                /* 0x10000 | from << 8 | to */
+
+void pads_swap(u32 from, u32 to)
+{
+    LOG("  player %u becomes player %u\n", (unsigned)from + 1, (unsigned)to + 1);
+    if (from < PADS && to < PADS)
+        swap_wanted = 0x10000 | from << 8 | to;
+}
+
+static void swap_players(void)
+{
+    s32 from = swap_wanted >> 8 & 0xFF, to = swap_wanted & 0xFF;
+    swap_wanted = 0;
+    for (u32 n = 0; n < PADS; n++)
+        player[n] = player[n] == from ? to : player[n] == to ? from : player[n];
+    neutral(records + from * RECORD);
+    neutral(records + to * RECORD);
+    tell_players();
+}
+
 volatile u32 quit_wanted;                       /* main.c ends the run */
 static volatile u32 menu_open;
 
@@ -49,8 +92,8 @@ static void xmb_event(u64 status, u64 value, void *unused)
 {
     (void)value, (void)unused;
     LOG("  XMB event %x\n", (unsigned)status);
-    /* GameOS opens its menu, but the menu does not reach the screen (reason not known) and the gamepads stay with it. So the
-     * PS button ends the run until that works. */
+    /* The PS button. GameOS opens its own menu, but that never reaches the screen, keeps the gamepads, and does not react to
+     * another press of the PS button or to circle (measured). So the PS button ends the run. */
     if (status == SYSUTIL_EXIT_GAME || status == SYSUTIL_MENU_OPEN)
         quit_wanted = 1;
     if (status == SYSUTIL_MENU_OPEN || status == SYSUTIL_MENU_CLOSE)
@@ -81,6 +124,8 @@ static void pad_thread(void *nothing)
     s32 r = ioPadInit(PADS);
     LOG("  pads: %x\n", (unsigned)r);
     for (;; sleep_us(4000)) {
+        if (swap_wanted)
+            swap_players();
         if (ioPadGetInfo2(&info))
             continue;
         static u32 system_before = 2;           /* test help */
@@ -88,20 +133,31 @@ static void pad_thread(void *nothing)
             LOG("  pads: info %x\n", (unsigned)info.info);
         system_before = info.info;
         for (u32 n = 0; n < PADS; n++) {
-            u8 *to = records + n * RECORD;
             u32 here = info.port_status[n] & 1;
             if (here != (connected >> n & 1)) {
                 LOG("  pad %u %s\n", (unsigned)n, here ? "connected" : "gone");
                 connected ^= 1u << n;
-                neutral(to);
                 if (here)
                     ioPadSetPortSetting(n, PAD_SETTINGS_PRESS_ON);
-                /* The first one always counts as connected, or the emulator stops the game and asks for a pad. */
-                records[CONNECTED] = (u8)(connected | 1);
-                records[COUNT] = (u8)__builtin_popcount(connected | 1);
+                else if (player[n] >= 0) {
+                    neutral(records + player[n] * RECORD);
+                    player[n] = -1;
+                    tell_players();
+                }
             }
             if (!here)
                 continue;
+            if (player[n] < 0) {
+                if (menu_open || ioPadGetData(n, &data) || data.len <= 0 || !(data.button[2] | data.button[3]))
+                    continue;
+                player[n] = __builtin_ctz(~players());
+                motors[n] = 0;
+                tell_players();
+                LOG("  pad %u is player %d\n", (unsigned)n, (int)player[n] + 1);
+                fill(records + player[n] * RECORD, data.button);
+                continue;
+            }
+            u8 *to = records + player[n] * RECORD;
             if (menu_open)
                 neutral(to);                    /* the buttons belong to the XMB */
             else if (!ioPadGetData(n, &data) && data.len > 0) {
@@ -112,12 +168,12 @@ static void pad_thread(void *nothing)
                 before = buttons;
                 fill(to, data.button);
                 /* Select, Start, L1 and R1 for one second: back to the XMB. */
-                if (n == 0 && (data.button[2] & 9) == 9 && (data.button[3] & 0xC) == 0xC)
+                if (!player[n] && (data.button[2] & 9) == 9 && (data.button[3] & 0xC) == 0xC)
                     held = held ? held : __builtin_ppc_get_timebase();
-                else if (n == 0)
+                else if (!player[n])
                     held = 0;
             }
-            if (n == 0 && held && __builtin_ppc_get_timebase() - held > 79800000)
+            if (!player[n] && held && __builtin_ppc_get_timebase() - held > 79800000)
                 quit_wanted = 1;
             u32 want = (u32)to[MOTORS] << 8 | to[MOTORS + 1];
             if (want != motors[n]) {
@@ -132,6 +188,7 @@ static void pad_thread(void *nothing)
 void pads_start(void)
 {
     for (u32 n = 0; n < PADS; n++) {
+        player[n] = -1;
         neutral(records + n * RECORD);
         records[n * RECORD + OWNER] = 0x7F;
     }

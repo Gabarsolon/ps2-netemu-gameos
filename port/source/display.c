@@ -182,7 +182,7 @@ void display_save(void)
     for (u32 i = 0; i < 2; i++) {
         if (sysLv2FsOpen(big[i].name, SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC, &file, 0666, NULL, 0))
             continue;
-        static u64 part[0x8000];
+        static u64 part[0x800];
         for (u32 a = 0; a < big[i].size; a += sizeof part) {
             for (u32 k = 0; k < sizeof part / 8; k++)
                 part[k] = U64(big[i].from + a + k * 8);
