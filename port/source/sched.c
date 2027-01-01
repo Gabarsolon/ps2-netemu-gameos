@@ -177,6 +177,19 @@ static u64 reschedule(int waits)
     return self->result;
 }
 
+/* The original's disk driver waited for this event, too, and let the other tasks run. */
+#define DISC_EVENT 0x40000000ULL
+void disc_arrived(void) { send(DISC_EVENT); }
+void wait_for_disc(void)
+{
+    if (!current) {                                         /* set-up: no tasks yet */
+        sleep_us(500);
+        return;
+    }
+    current->wait = DISC_EVENT;
+    reschedule(1);
+}
+
 /* --- kernel calls --- */
 #define DEADLINE U64(0x933F80 + 0x1B0)
 #define STOPPED_AT U64(0x933F80 + 0x1B8)

@@ -201,6 +201,7 @@ static void clean_up(void)
     sleep_us(20000);
     for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
         LOG("SPU %u stopped: %x\n", (unsigned)n, (unsigned)U32(SPU_LS(n) + 0x44024));
+    drive_stop();
     cards_save();
     stop_fault_reports();
     LOG("graphics: %x\n", (unsigned)graphics_close());
@@ -635,6 +636,8 @@ int main(void)
     stage(4);
     set_up_done = 1;
     log_to_memory();
+    if (drive_start(disc_image, 256))
+        LOG("the game comes from the disc drive: %s\n", disc_image);
     cards_setup(disc_image);
     run_emulator();
     leave("end of what exists");

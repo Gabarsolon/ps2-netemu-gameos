@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(test8_disc C)
+include(ps3-self)
+add_executable(test8 source/main.c)
+set_target_properties(test8 PROPERTIES C_STANDARD 11)
+target_compile_options(test8 PRIVATE -O2 -Wall)
+target_link_libraries(test8 PRIVATE sysfs rt lv2)

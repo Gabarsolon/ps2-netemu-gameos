@@ -7,7 +7,7 @@
 #include "emu.h"
 
 enum { FILES = 8 };                                         /* the emulator's own limit */
-static struct { int open, directory; s32 fd; u64 footer; } file[FILES];
+static struct { int open, directory, drive; s32 fd; u64 footer; } file[FILES];
 
 /* The emulator only accepts disc images with a description in 16 KiB behind the last sector: "LIMG", 1 for a DVD, the
  * number of sectors and their size. A plain image gets one here, without a change to the file. 0: it has its own. */
@@ -38,6 +38,16 @@ static s64 file_open(const char *path)
         n++;
     if (n == FILES)
         return -6;
+    file[n].drive = !strncmp(path, DRIVE_FOLDER, strlen(DRIVE_FOLDER));
+    if (file[n].drive) {
+        LOG("    the disc in the drive, as %s\n", path);
+        if (!drive_size() || strcmp(path, disc_image))      /* also asked for: an electronic manual next to the image */
+            return -2;
+        file[n].open = 1;
+        file[n].directory = 0;
+        file[n].footer = drive_size();
+        return n;
+    }
     full_path(name, path);
     sysFSStat stat;
     r = sysLv2FsStat(name, &stat);
@@ -64,6 +74,7 @@ void log_disc(int all)
 {
     LOG("    [disc: %u reads, %u KiB, %u ms, last at sector %x]\n", (unsigned)disc_reads, (unsigned)(disc_bytes >> 10), (unsigned)(disc_us / 1000),
         (unsigned)disc_read[(disc_reads - 1) % READS].sector);
+    log_drive_reads();
     for (u32 i = disc_reads > READS ? disc_reads - READS : 0; all && i < disc_reads; i++)
         LOG("  disc read %u at %u ms: sector %x, %x bytes, %u us\n", (unsigned)i, (unsigned)disc_read[i % READS].ms, (unsigned)disc_read[i % READS].sector,
             (unsigned)disc_read[i % READS].size, (unsigned)disc_read[i % READS].took);
@@ -84,9 +95,15 @@ static s64 file_transfer(u64 n, u64 offset, void *at, s32 size, int write)
             memcpy(at, (char *)footer + from, sizeof footer - from < (u32)size ? sizeof footer - from : (u32)size);
         return size;
     }
-    r = sysLv2FsLSeek64(file[n].fd, offset, 0, &done);
-    done = 0;
-    if (!r)
+    if (file[n].drive) {
+        s64 got = drive_read(offset, at, size);
+        r = got < 0 ? (s32)got : 0;
+        done = (u64)got;
+    } else {
+        r = sysLv2FsLSeek64(file[n].fd, offset, 0, &done);
+        done = 0;
+    }
+    if (!r && !file[n].drive)
         r = write ? sysLv2FsWrite(file[n].fd, at, size, &done) : sysLv2FsRead(file[n].fd, at, size, &done);
     if (file[n].footer) {
         u32 i = disc_reads++ % READS, us = (u32)((ticks() - start) * 10 / 798);
@@ -105,9 +122,11 @@ static s64 file_transfer(u64 n, u64 offset, void *at, s32 size, int write)
 
 static s64 file_stat(u64 n, u32 to)
 {
-    sysFSStat stat;
-    if (n >= FILES || !file[n].open || file[n].directory || sysLv2FsFStat(file[n].fd, &stat))
+    sysFSStat stat = {0};
+    if (n >= FILES || !file[n].open || file[n].directory || (!file[n].drive && sysLv2FsFStat(file[n].fd, &stat)))
         return -3;
+    if (file[n].drive)
+        stat.st_size = drive_size();
     memset((void *)(uintptr_t)to, 0, 0x30);
     U64(to + 0x18) = stat.st_mtime;
     U64(to + 0x28) = stat.st_size + (file[n].footer ? FOOTER : 0);
@@ -134,7 +153,8 @@ static s64 file_close(u64 n)
 {
     if (n >= FILES || !file[n].open)
         return -3;
-    file[n].directory ? sysLv2FsCloseDir(file[n].fd) : sysLv2FsClose(file[n].fd);
+    if (!file[n].drive)
+        file[n].directory ? sysLv2FsCloseDir(file[n].fd) : sysLv2FsClose(file[n].fd);
     file[n].open = 0;
     return 0;
 }

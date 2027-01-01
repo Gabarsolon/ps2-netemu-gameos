@@ -80,6 +80,14 @@ extern struct trap_note last_trap[2];
 void sample_cpu(void);
 void note_status(u32 status);
 void handle_lost_interrupts(void);
+#define DRIVE_FOLDER "/DRIVE/"                              /* drive.c: a disc in the drive looks like a file in this folder */
+int drive_start(char *path, u32 size);
+void drive_stop(void);
+s64 drive_read(u64 offset, void *at, s32 size);
+u64 drive_size(void);
+void log_drive_reads(void);
+void wait_for_disc(void);
+void disc_arrived(void);
 int next_line_is_dead(void);
 void note_message(u32 message);
 void finish_interrupts(void);

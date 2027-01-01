@@ -308,6 +308,23 @@ zeros: 0 or 1).
 The port makes one card for each game, `/dev_hdd0/savedata/vmc/<name of the image>.VM2`. A new one is erased (all `0xff`), and the
 game offers to format it.
 
+### Disc drive
+**Measured** with `test8_disc`:
+- Opening the drive (call 600, device `0x0101000000000006`) and asking for its size (609) work in any program. Reading (602) fails
+  with `8001002f`, and files under `/dev_bdvd` cannot be read either, even by webMAN. It works again in the XMB. So starting a
+  program takes away the access profile that the XMB reads discs with.
+- Call 864 with `0x5004, 0x29` sets that profile. A program gets `80010505` from it. The same call from the XMB process succeeds, and
+  the program can read from then on. webMAN's page `/syscall.ps3?864|0x5004|0x29` makes it, and the port asks for it through
+  `127.0.0.1`.
+- A burned DVD: 4.7 MiB/s near the start, 8 MiB/s near the end, 130 ms for a jump anywhere, 50 ms for a near one. Single sectors
+  reach 1.5 MiB/s only, so the port reads 32 KiB at a time.
+
+The meaning of `0x29` comes from Cobra's source ("current 0x29 profile"). The emulator asks for one sector at a time. `drive.c` reads
+ahead into a cache, and the other tasks run while one waits, on the event of the original's disk driver (`0x40000000`).
+
+With a PS2 DVD in the drive (Cobra's disc type `ff61`) the port starts it, otherwise the image named in `port.disc`. PS2 CDs are not
+supported yet.
+
 ### Gamepads and the menus
 - The emulator's menu reads the same records as the game. A byte at `0x1a` of a record opens it. The original sets it from the
   PS button.
