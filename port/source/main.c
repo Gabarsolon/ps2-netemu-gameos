@@ -417,6 +417,21 @@ static void stage(u32 number)
         leave("last stage");
 }
 
+/* The PS2 image to start: one line in this file, without /dev_hdd0. */
+static void read_disc_path(void)
+{
+    s32 file;
+    u64 got = 0;
+    static char path[256];
+    if (sysLv2FsOpen("/dev_hdd0/game/TESTHIM01/USRDIR/port.disc", SYS_O_RDONLY, &file, 0, NULL, 0))
+        return;
+    sysLv2FsRead(file, path, sizeof path - 1, &got);
+    sysLv2FsClose(file);
+    path[strcspn(path, "\r\n")] = 0;
+    if (path[0] == '/')
+        strcpy(disc_image, path);
+}
+
 int main(void)
 {
     u64 toc, tls;
@@ -425,6 +440,7 @@ int main(void)
         return 1;
     LOG("port starts\n");
     read_last_stage();
+    read_disc_path();
     stage(0);
     __asm__ volatile("mr %0,2" : "=r"(toc));
     __asm__ volatile("mr %0,13" : "=r"(tls));

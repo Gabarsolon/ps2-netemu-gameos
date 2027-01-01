@@ -1,12 +1,28 @@
 /* Files. The emulator has its own driver for the hard disk's file system (0x1eb800..0x1ed960) under a small interface.
  * Here GameOS does the work behind the same interface. Paths start at the root of the hard disk. */
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #include <lv2/sysfs.h>
 #include "emu.h"
 
 enum { FILES = 8 };                                         /* the emulator's own limit */
-static struct { int open, directory; s32 fd; } file[FILES];
+static struct { int open, directory; s32 fd; u64 footer; } file[FILES];
+
+/* The emulator only accepts disc images with a description in 16 KiB behind the last sector: "LIMG", 1 for a DVD, the
+ * number of sectors and their size. A plain image gets one here, without a change to the file. 0: it has its own. */
+#define FOOTER 0x4000u
+static u64 missing_footer(s32 fd, const char *name, u64 size)
+{
+    u32 magic = 0;
+    u64 done;
+    size_t n = strlen(name);
+    if (n < 4 || strcasecmp(name + n - 4, ".iso") || size < 0x10000 || size % 2048)
+        return 0;
+    if (!sysLv2FsLSeek64(fd, size - FOOTER, 0, &done))
+        sysLv2FsRead(fd, &magic, 4, &done);
+    return magic == 0x4C494D47 ? 0 : size;
+}
 
 static void full_path(char *to, const char *path)
 {
@@ -27,9 +43,10 @@ static s64 file_open(const char *path)
     r = sysLv2FsStat(name, &stat);
     if (!r) {
         file[n].directory = (stat.st_mode & 0170000) == 0040000;
-        r = file[n].directory ? sysLv2FsOpenDir(name, &file[n].fd) : sysLv2FsOpen(name, SYS_O_RDWR, &file[n].fd, 0, NULL, 0);
+        r = file[n].directory ? sysLv2FsOpenDir(name, &file[n].fd) : sysLv2FsOpen(name, strstr(name, "ISO/") ? SYS_O_RDONLY : SYS_O_RDWR, &file[n].fd, 0, NULL, 0);
         if (r && !file[n].directory)
             r = sysLv2FsOpen(name, SYS_O_RDONLY, &file[n].fd, 0, NULL, 0);
+        file[n].footer = r || file[n].directory ? 0 : missing_footer(file[n].fd, name, stat.st_size);
     }
     LOG("    file %s: %x\n", name, (unsigned)r);
     if (r)
@@ -44,6 +61,15 @@ static s64 file_transfer(u64 n, u64 offset, void *at, s32 size, int write)
     s32 r;
     if (n >= FILES || !file[n].open || file[n].directory)
         return -3;
+    if (file[n].footer && write)
+        return -5;
+    if (file[n].footer && offset >= file[n].footer) {
+        u32 footer[4] = {0x4C494D47, 1, (u32)(file[n].footer / 2048), 2048}, from = (u32)(offset - file[n].footer);
+        memset(at, 0, size);
+        if (from < sizeof footer)
+            memcpy(at, (char *)footer + from, sizeof footer - from < (u32)size ? sizeof footer - from : (u32)size);
+        return size;
+    }
     r = sysLv2FsLSeek64(file[n].fd, offset, 0, &done);
     done = 0;
     if (!r)
@@ -61,7 +87,7 @@ static s64 file_stat(u64 n, u32 to)
         return -3;
     memset((void *)(uintptr_t)to, 0, 0x30);
     U64(to + 0x18) = stat.st_mtime;
-    U64(to + 0x28) = stat.st_size;
+    U64(to + 0x28) = stat.st_size + (file[n].footer ? FOOTER : 0);
     return 0;
 }
 
