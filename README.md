@@ -1,15 +1,58 @@
 # ps2-netemu-gameos
 
-Research: run the PS3's `ps2_netemu` under GameOS, the way `ps1_netemu` runs.
+Runs the PS3's own PS2 emulator, `ps2_netemu`, as a normal GameOS program, the way `ps1_netemu` runs.
 
-Today, starting a PS2 game shuts GameOS down and gives the whole console to the emulator. The goal is a
-`ps2_netemu` that the XMB starts as a normal process, so GameOS, the PS button, networking and plugins
-stay alive while the game runs.
+Normally, starting a PS2 game shuts GameOS down and gives the whole console to the emulator. Here GameOS, networking and
+plugins stay alive while the game runs, and the game can come straight from a PS2 DVD in the disc drive, also on consoles
+that do not support PS2 discs.
 
-**Status: analysis, plus test apps that have run on a console. There is no port yet.**
+**Status: early test version.** Measured on one console, a CECH-25xx with 4.93 CEX, Cobra 8.5 (Evilnat) and webMAN MOD 1.47.48a:
+
+| Game | Source | Result |
+|---|---|---|
+| Richard Burns Rally (PAL) | image | menus, videos, driving at about 50 pictures per second |
+| Gran Turismo 4 (PAL) | image | races at 46 to 48 of 50 pictures per second, saving works |
+| Test Drive Unlimited (PAL) | burned DVD in the drive | intro, car rental, driving on the island |
+
+## Before you try it
+
+The port changes kernel memory while it runs (never the flash) and talks to the hypervisor. It was made for **firmware 4.93 CEX
+with Cobra**, and it stops when it does not find that kernel. A test version can freeze the console, so you need to be able to
+switch it off by hand. Use it at your own risk.
+
+You also need webMAN MOD, which has to be running for discs in the drive.
+
+## Install
+
+No Sony files are included. You make `PORT.SELF` from the emulator of your own console:
+
+1. Copy `/dev_flash/ps2emu/ps2_netemu.self` from your console and decrypt it to an ELF, for example with scetool.
+2. Get `make_self`, which is part of [PSL1GHT](https://github.com/ps3dev/PSL1GHT) and of the PS3 toolchains. You need Python 3, too.
+3. In the folder of the release, run
+   `python tools/build.py ps2_netemu.elf copy-to-ps3/dev_hdd0/game/TESTHIM01/USRDIR --make-self <path of make_self>`
+4. Copy the folder `copy-to-ps3/dev_hdd0/game/TESTHIM01` to `/dev_hdd0/game/` on the console.
+5. Install `PS2GAMEOS.pkg`. The XMB then has the entry "PS2 in GameOS (test)".
+
+## Play
+
+- **From a disc:** put a PS2 DVD in and start the entry. Original pressed discs are not tested yet. PS2 CDs do not work.
+- **From an image:** write its path into `USRDIR/port.disc`, for example `/PS2ISO/My Game.iso` for `/dev_hdd0/PS2ISO/My Game.iso`.
+  A PS2 DVD in the drive wins over the image.
+- **Memory card:** every game gets its own, `/dev_hdd0/savedata/vmc/<name>.VM2`. The game offers to format it.
+- **L3 + R3** opens the emulator's menu. **The PS button**, or L1 + R1 + Select + Start for a second, goes back to the XMB.
+
+## Known problems
+
+- Leaving the emulator's menu can freeze the game.
+- After webMAN's virtual gamepad has been used, the real one can end up as controller 2.
+- Sometimes the console freezes while the program loads.
+- Small gaps in the sound, and videos that run too slowly.
+
+## Documents
 
 - [docs/FEASIBILITY.md](docs/FEASIBILITY.md): what the emulator needs, what GameOS offers, effect on speed
-- [docs/PLAN.md](docs/PLAN.md): the design and the tests that decide whether it can work
+- [docs/PLAN.md](docs/PLAN.md): the design and the tests that decided whether it can work
+- [docs/CALLS.md](docs/CALLS.md): the emulator's calls and how the port answers them, with everything measured on the way
 
 ## Tools
 
@@ -22,13 +65,16 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/highaddr.py <elf>` | where the code builds addresses above 4 GiB |
 | `tools/eeaddr.py <file>` | which PS2 addresses a game or BIOS uses |
 | `tools/fixedaddr.py <elf>` | which base register each fixed-address access could use |
-| `tools/rebase.py <elf> <output>` | moves the fixed addresses to where a process can have them; the output does not run yet |
-| `tools/ps2window.py <rebased elf> <output>` | moves the PS2 address spaces below 4 GiB; the output does not run yet |
-| `tools/tables.py <windowed elf> <output>` | moves the lookup tables next to the code caches; the output does not run yet |
-| `tools/vu0mem.py <elf from tables.py> <output>` | gives the vector unit's data memory a page a process can have; the output does not run yet |
-| `tools/ram.py <elf from vu0mem.py> <output>` | gives back 24 MiB of memory; the output does not run yet |
-| `tools/spuaddr.py <elf from ram.py> <output>` | moves the SPU addresses to where GameOS has raw SPUs; the output does not run yet |
-| `tools/spudma.py <elf from spuaddr.py> <output>` | translates the transfer addresses inside the SPU programs; the output does not run yet |
+| `tools/rebase.py <elf> <output>` | moves the fixed addresses to where a process can have them |
+| `tools/ps2window.py <rebased elf> <output>` | moves the PS2 address spaces below 4 GiB |
+| `tools/tables.py <windowed elf> <output>` | moves the lookup tables next to the code caches |
+| `tools/vu0mem.py <elf from tables.py> <output>` | gives the vector unit's data memory a page a process can have |
+| `tools/ram.py <elf from vu0mem.py> <output>` | gives back 24 MiB of memory |
+| `tools/spuaddr.py <elf from ram.py> <output>` | moves the SPU addresses to where GameOS has raw SPUs |
+| `tools/spudma.py <elf from spuaddr.py> <output>` | translates the transfer addresses inside the SPU programs |
+| `tools/kcalls.py <elf from spudma.py> <output> <address>` | sends the emulator's kernel calls to the port |
+| `tools/merge.py <elf from kcalls.py> <port elf> <output>` | joins both programs |
+| `tools/build.py <elf> [folder]` | runs all of these steps and signs the result |
 | `tools/lockstep.py <original elf> <patched elf>` | where the patched code behaves differently from the original |
 | `tools/window.py` | whether the PS2 address space fits in a smaller window |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |
