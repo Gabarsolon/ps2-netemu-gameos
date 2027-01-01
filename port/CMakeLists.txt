@@ -31,3 +31,6 @@ if(CONSOLE)
 endif()
 target_link_options(port PRIVATE "SHELL:-T ${CMAKE_CURRENT_BINARY_DIR}/port.ld")
 target_link_libraries(port PRIVATE audio io sysutil sysmodule sysfs rt lv2)
+
+add_executable(launcher launcher/main.c)
+target_link_libraries(launcher PRIVATE rt lv2)

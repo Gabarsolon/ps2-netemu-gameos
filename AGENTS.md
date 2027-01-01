@@ -49,6 +49,9 @@ The user wants short test cycles: "improve times without downgrading quality". T
 - **Look live before dumping.** One log line with the values in question every 2 seconds answers most questions. Dumps are
   40 MB.
 - Run independent commands in parallel and put several questions into one run.
+- Read files from the console over HTTP and upload over FTP. Do not break off an FTP read of a disc image. When FTP hangs,
+  `/netstatus.ps3?stop-ftp` and `?start-ftp` restart it. After that check in the log that the new build really runs.
+- `USRDIR/port.patch` changes words of the game in memory (address, old word, new word), for example to record values.
 - Keep the plug off for 30 seconds when a power cycle is needed. Less is not proven to work.
 - Do not ask for permission to start, reload or stop the port, and keep going until there is something for the user to
   test.

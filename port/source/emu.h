@@ -58,6 +58,7 @@ void unknown(const struct frame *f, const char *what, u32 number) __attribute__(
 
 void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
+void end_run(int restart, const char *why) __attribute__((noreturn));    /* main.c */
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
 void flip_done(void);
 void sound_start(void);                                     /* sound.c */
@@ -98,6 +99,7 @@ void display_mode_changed(void);
 void display_prepare(u32 room);                             /* 1 MiB that nothing uses yet */
 u32 display_flip(u32 to, u32 offset);
 void display_save(void);
+extern volatile u32 quit_wanted;                            /* pads.c */
 void vector_mode(int like_ps2);                            /* kernel.c, console only */
 void patch_load(void);                                     /* patch.c */
 void patch_game(void);

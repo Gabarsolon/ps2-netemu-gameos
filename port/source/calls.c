@@ -129,6 +129,9 @@ static void replaced(struct frame *f, u32 number)
         return;
     case 1: case 4:
         return;
+    case 29:                                                /* the emulator ends: 1 quit, 2 turn off, 3 reset, above 0x80 an error */
+        LOG("the emulator ends with %u\n", (unsigned)r[3]);
+        end_run(r[3] == 3, r[3] == 3 ? "reset from the menu" : "quit from the menu");
     case 2:                                                 /* memory for the graphics chip */
         r[3] = (u64)graphics_map((u32)r[4], (u32)r[5], (u32)r[6], r[7]);
         return;

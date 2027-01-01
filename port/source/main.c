@@ -178,6 +178,8 @@ static void end_of_trial(void *unused)
             if (got)
                 command = text[0], sysLv2FsUnlink(COMMAND_FILE);
         }
+        if (quit_wanted)
+            command = 'q';
     }
     again = (command | 0x20) == 'r';
     if (command >= 'a')
@@ -189,7 +191,7 @@ static void end_of_trial(void *unused)
         sample_cpu();
         dump_spus();
     }
-    leave(command ? "the PC asks for it" : "the trial time is over");
+    leave(quit_wanted ? "the player quits" : command ? "the PC asks for it" : "the trial time is over");
 }
 #endif
 
@@ -209,6 +211,19 @@ void leave(const char *why)
     lv2syscall1(22, 1);
     for (;;)
         ;
+}
+
+/* Ends the run without dumps and, when asked to, starts the program again. */
+void end_run(int restart, const char *why)
+{
+#ifdef CONSOLE
+    again = restart;
+    quick = 1;
+    log_pause = 0;
+#else
+    (void)restart;
+#endif
+    leave(why);
 }
 
 /* --- what trap.S reads: table of contents, thread pointers, and where the main CPU thread's stack is --- */

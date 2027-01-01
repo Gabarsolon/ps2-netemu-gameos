@@ -41,7 +41,8 @@ Most of them are made once, by the start function `0x17324`. A new start functio
 
 | Group | Calls | Replacement |
 |---|---|---|
-| Memory and address space | 0, 1, 2, 7, 69, 73, 74, 95, 97, 98 | drop: the program loader and LV2 do this |
+| Memory and address space | 0, 1, 2, 7, 69, 73, 74, 95, 98 | drop: the program loader and LV2 do this |
+| Vector mode | 97 | the same call through Cobra, see below |
 | Performance counters | 140 to 157 | drop |
 | Files on a development host (inferred from the arguments: a path and a buffer) | 124, 125, 126, 136 | drop |
 | Interrupts | 18, 26, 27, 28, 120, 197 | event queues; 26 reads the 256-bit map of pending interrupts (one use, `0x4c750`: takes 0, returns four words) |
@@ -51,7 +52,15 @@ Most of them are made once, by the start function `0x17324`. A new start functio
 | Virtual serial ports: video mode, system manager | 162 to 166 | `cellVideoOut`, `cellSysutil` |
 | Other | 9, 91, 255 | yield; fixed values; leave the process |
 
-32 of the 76 calls go away, and the rest have a counterpart that `ps1_netemu` or a library already uses.
+31 of the 76 calls go away, and the rest have a counterpart that `ps1_netemu` or a library already uses.
+
+### Call 97: vector instructions that count like a PS2
+
+`lv1_set_vmx_graphics_mode(1)` at `0x18f08`. **Read** in LV1: it sets bit `0x00080000 << 32` of HID1. Vector instructions then
+have no infinity and no NaN; a result that is too large becomes `0x7fffffff`. The PS2 and the SPUs count that way, and the
+generated code compares with `0x7fffffff`. **Measured:** without it Richard Burns Rally crashed at the start of the first
+driving lesson. A collision box had NaN as its centre, the query returned 1110 hits for a table of 512, and the surplus
+overwrote a list. With it the lesson runs. The mode is one setting for all of GameOS, so the port turns it off when it ends.
 
 ## SPUs
 
@@ -177,7 +186,7 @@ commands. The main CPU thread waits for the launch settings, so no PS2 code has 
 - **Tasks** (`sched.c`): SYS, VRC, MECHA, HDD and UI. USB and Bluetooth stay with GameOS. Event waits and sends work.
   Interrupts and the timer are written, but none has fired yet.
 - **Files** (`files.c`): the emulator's own file layer answers through GameOS. The disc image is a plain file.
-- **Left out:** the video decoder (`0x1fc38`), so PS2 videos cannot work yet.
+- **Left out at that time:** the video decoder (`0x1fc38`). It works since; see "What works".
 - **Console build** (`-DCONSOLE=1`): `kernel.c` opens the graphics context with 64 KiB pages and maps the local store of
   `spu_fe`, so the real graphics registers replace `fake_control`. It changes the instruction at `0x80000000000ebd88` for
   the length of one call. A run ends by itself after 20 seconds.
@@ -251,3 +260,35 @@ The port boots a PS2 disc image on a 4.93 CEX console, and the game runs at abou
 - `port/source/pads.c` replaces the USB and Bluetooth code. The records at `*(0x2456618)` take the button array of
   `cellPadGetData` almost unchanged (read at `0xbc168`).
 - Without a connected gamepad the emulator stops the game and shows "Press the PS button."
+
+## What works (2027-01-01, on the console)
+
+**Measured** with Richard Burns Rally (PAL), all through webMAN's virtual gamepad and a capture card:
+- logos, the full intro video with sound, menus, and driving in the first lesson at about 50 pictures per second;
+- the emulator's own menu: Controller Settings, Configuration (L2H Improvement, Force Flip Field, EE Cyclerate, NO BLUR),
+  Reset Game and its question. Reset Game restarts the port in place.
+
+### The video decoder's output address
+The main CPU writes the address (`0xd0`) and the length (`0xe0`) of the decoder's output straight into the local store
+(`0x29898`, `0x298f8`), without a signal, while the decoder is idle. The decoder changes both itself later. The glue in
+`port/spu/video.c` copies them only when the signal that starts the output (`0x90`) arrives.
+
+### Gamepads and the menus
+- The emulator's menu reads the same records as the game. A byte at `0x1a` of a record opens it. The original sets it from the
+  PS button.
+- **Measured:** when GameOS sees the PS button it opens its own menu (events `0x121` and `0x131`) and keeps the data of all
+  gamepads, `info` of `ioPadGetInfo2` becomes 1. That menu does not appear on the screen; the reason is not known. `ATTRIBUTE`
+  0x10 in PARAM.SFO changes nothing. So the PS button ends the run for now, and L3 + R3 opens the emulator's menu.
+- **Assumed:** `ps1_netemu` does not have the problem because the XMB knows that it has started the PS1 emulator. Starting the
+  port in its place through Cobra's path mapping would give the same, without a change to `dev_flash`. Not tried.
+- `0x1123b8` ends the emulator. Its argument: 1 quit, 2 turn off, 3 reset, 0x81 and above an error. The port answers it.
+
+### Starting
+- The XMB entry made by copying files over FTP fails with `80010006`. A package with a small launcher (`port/launcher`)
+  works: the launcher starts `PORT.SELF`.
+- **Open:** sometimes the console freezes while GameOS loads `PORT.SELF`, before the port writes its first line. Twice in
+  about 20 starts on 2027-01-01, once in a reload and once from the launcher.
+
+### Known faults
+Small gaps in the sound, more during videos. Videos run at about half to three quarters of their speed while the decoder and
+the sound program share one SPU. The game finds no memory card.
