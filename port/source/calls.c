@@ -53,7 +53,7 @@ static void hypervisor(struct frame *f, u32 number)
     case 165: f->r[4] = 1; return;                          /* read one: the size that raises an interrupt */
     case 166: f->r[4] = 0; return;                          /* interrupt of the virtual serial ports: never comes */
     case 27: return;                                        /* the interrupt thread ends the interrupt */
-    case 9: return;                                         /* give up the processor */
+    case 9: give_up(f); return;                             /* give up the processor until something happens */
     case 91:                                                /* fixed values of the console: none */
         LOG("    value %x%08x %x%08x %x%08x\n", (unsigned)(b >> 32), (unsigned)b, (unsigned)(c >> 32), (unsigned)c,
             (unsigned)(f->r[6] >> 32), (unsigned)f->r[6]);

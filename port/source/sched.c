@@ -185,6 +185,21 @@ u64 decrementer(void) { return DEADLINE - now(); }
 static volatile u64 alarm_at;
 void set_decrementer(u64 value) { alarm_at = now() + (u64)(s64)(s32)value; }
 
+/* The first task is the idle loop. In the original an interrupt ends its pause, and another task may be next. */
+void give_up(const struct frame *f)
+{
+    int thread;
+    struct context *c = context_of(f, &thread);
+    if (thread || c->depth || !current) {
+        sysThreadYield();
+        return;
+    }
+    if (!pending)
+        wait_for_work();
+    if (c->ee)
+        reschedule(0);
+}
+
 void kernel(struct frame *f, u32 number)
 {
     int thread;
@@ -385,6 +400,29 @@ static void cpu_thread(void *arg)
     sysThreadExit(0);
 }
 
+/* The display's interrupt (0x4c94c in the emulator): a counter and an event for every picture, and for every flip done. */
+#define PICTURES U64(0xB28A30 + 8)
+#define FLIPS U64(0xB28A30 + 0x10)
+void flip_done(void)
+{
+    FLIPS++;
+    send(0x1000000);
+}
+
+static void picture_thread(void *arg)
+{
+    const u64 period = 79800000ULL * 1001 / 60000;          /* 59.94 pictures per second */
+    u64 next = now() + period;
+    (void)arg;
+    for (;; next += period) {
+        s64 left = (s64)(next - now());
+        if (left > 800)
+            sleep_us((u32)((u64)left * 10 / 798));
+        PICTURES++;
+        send(0x800000);
+    }
+}
+
 volatile u32 fake_control[0x1000 / 4] __attribute__((aligned(4096)));
 #ifndef CONSOLE
 /* Test help for RPCS3, which cannot run commands out of a local store: reads the front end's commands without drawing, and
@@ -544,12 +582,13 @@ void run_emulator(void)
     port_state[3] = PTR(cpu_stack);
     port_state[4] = PTR(cpu_stack) + sizeof cpu_stack;
     clock_offset = 0;
-    alarm_at = now() + 0x7FFFFFFF;
+    DEADLINE = alarm_at = now() + 0x7FFFFFFF;               /* the handler reads the time as DEADLINE minus the decrementer */
     for (u32 i = 0; i < TASKS; i++)
         task[i].sp = new_stack(task_stack[i], STACK, task_body);
     handlers = 1;
     connect_interrupts();
     sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
+    sysThreadCreate(&thread, picture_thread, NULL, 150, 0x4000, 0, (char *)"pictures");
 #ifndef CONSOLE
     sysThreadCreate(&thread, graphics_stand_in, NULL, 200, 0x4000, 0, (char *)"graphics stand-in");
 #endif

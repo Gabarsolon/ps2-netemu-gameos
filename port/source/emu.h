@@ -44,6 +44,7 @@ extern volatile u32 fake_control[];                         /* test help, see gr
 #define RAW_SPUS 5
 void run_emulator(void) __attribute__((noreturn));
 void kernel(struct frame *f, u32 number);
+void give_up(const struct frame *f);
 u64 msr_of(const struct frame *f);
 void set_msr(const struct frame *f, u64 value);
 int on_main_cpu_thread(const struct frame *f);
@@ -55,6 +56,7 @@ void unknown(const struct frame *f, const char *what, u32 number) __attribute__(
 void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
+void flip_done(void);
 void graphics_open(void);
 s32 graphics_close(void);
 void sleep_us(u32 us);
