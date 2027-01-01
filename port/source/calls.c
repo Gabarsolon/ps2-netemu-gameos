@@ -186,6 +186,9 @@ static void replaced(struct frame *f, u32 number)
         s32 e = raw_spu(163, ((u32)r[29] - SPU_LS(0)) >> 20, PTR(&message), 0);
         if (e)
             LOG("interrupt mailbox of %x: %x\n", (unsigned)r[29], (unsigned)e);
+        static u32 messages;
+        if (messages++ < 60)
+            LOG("    message %x from %x, rest %llx\n", (unsigned)message, (unsigned)r[29], (unsigned long long)r[4]);
         r[0] = message;
         return;
     }
@@ -236,14 +239,14 @@ static void dispatch(struct frame *f)
             return;
         }
         if (number == 22) {
-            f->r[target] = decrementer();
+            f->r[target] = decrementer(on_main_cpu_thread(f));
             return;
         }
         unknown(f, "register read", word);
     }
     case 467:                                              /* mtspr */
         if (((word >> 16 & 31) | (word >> 6 & 0x3E0)) == 22) {
-            set_decrementer(f->r[target]);
+            set_decrementer(on_main_cpu_thread(f), f->r[target]);
             return;
         }
         unknown(f, "register write", word);

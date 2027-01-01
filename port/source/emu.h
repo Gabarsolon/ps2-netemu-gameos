@@ -49,8 +49,8 @@ void give_up(const struct frame *f);
 u64 msr_of(const struct frame *f);
 void set_msr(const struct frame *f, u64 value);
 int on_main_cpu_thread(const struct frame *f);
-u64 decrementer(void);
-void set_decrementer(u64 value);
+u64 decrementer(int main_cpu);
+void set_decrementer(int main_cpu, u64 value);
 extern u32 spus;                                            /* calls.c: raw SPUs created so far */
 void unknown(const struct frame *f, const char *what, u32 number) __attribute__((noreturn));
 

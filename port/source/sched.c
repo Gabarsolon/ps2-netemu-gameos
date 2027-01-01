@@ -26,7 +26,7 @@ extern void emu_leave(u64 sp) __attribute__((noreturn));
 /* --- contexts: who is executing. Known by the stack, because the emulator changes every register. --- */
 #define STACK 0x10000
 #define CPU_STACK 0x40000
-enum { TASKS = 8, HANDLERS = 16, FAULT_HANDLER = HANDLERS - 1 };
+enum { TASKS = 8, HANDLERS = 16, FAULT_HANDLER = HANDLERS - 1, TASK_TIMER = HANDLERS - 2 };
 struct context {
     int ee;                     /* interrupts on */
     int depth;                  /* inside an interrupt handler */
@@ -184,9 +184,11 @@ static u64 reschedule(int waits)
 static u64 clock_offset;
 static u64 now(void) { u64 t; __asm__ volatile("mftb %0" : "=r"(t)); return t + clock_offset; }
 
-u64 decrementer(void) { return DEADLINE - now(); }
-static volatile u64 alarm_at;
-void set_decrementer(u64 value) { alarm_at = now() + (u64)(s64)(s32)value; }
+/* Each of the two hardware threads had its own. 0: the tasks, for the 16 software timers. 1: the PS2's main CPU. */
+static volatile u64 alarms[2];
+#define alarm_at alarms[1]
+u64 decrementer(int main_cpu) { return (main_cpu ? DEADLINE : alarms[0]) - now(); }
+void set_decrementer(int main_cpu, u64 value) { alarms[main_cpu != 0] = now() + (u64)(s64)(s32)value; }
 
 /* The first task is the idle loop. In the original an interrupt ends its pause, and another task may be next. */
 void give_up(const struct frame *f)
@@ -325,8 +327,8 @@ static u64 new_stack(u8 *stack, u32 size, void (*code)(void))
     return sp;
 }
 
-#define REQUESTS 48
-static struct request { u32 op, address, value, pc; } request[REQUESTS];
+#define REQUESTS 260
+static struct request { u32 op, address, value, pc, at; } request[REQUESTS];
 static u32 requests;
 
 static void interrupt_entry(void *arg)
@@ -342,6 +344,7 @@ static void interrupt_entry(void *arg)
     if (!(plug - 1)) {                                      /* test help: the last ones, for the end of the run */
         struct request *q = &request[requests++ % REQUESTS];
         q->op = U32(at + 0x2C090);
+        q->at = (u32)(now() >> 16);                     /* units of 0.82 ms */
         q->address = U32(at + 0x2C094);
         q->value = U32(at + 0x2C098);
         q->pc = U32(at + 0x2C09C);
@@ -375,7 +378,7 @@ static void connect_interrupts(void)
         }
 }
 
-/* --- the PS2's main CPU and its timer --- */
+/* --- the timers --- */
 __attribute__((used, noinline)) void timer_stack(void)
 {
     u64 args[9] = {0}, unused;
@@ -387,27 +390,37 @@ __attribute__((used, noinline)) void timer_stack(void)
     }
 }
 
+__attribute__((used, noinline)) void task_timer_stack(void)
+{
+    u64 args[9] = {0}, unused;
+    for (;;) {
+        args[8] = PTR(&in_handler[TASK_TIMER].leave_sp);
+        emu_call(0x4C378, args);
+        task_switch(&unused, native_sp[TASK_TIMER]);
+    }
+}
+
 static void timer_thread(void *arg)
 {
-    (void)arg;
+    u32 cpu_timer = (u32)PTR(arg), n = cpu_timer ? 0 : TASK_TIMER;
     for (;;) {
         while (shutting_down)
             sleep_us(1000000);
-        s64 left = (s64)(alarm_at - now());
-        if (left > 0 || STOPS) {
+        s64 left = (s64)(alarms[cpu_timer] - now());
+        if (left > 0 || (cpu_timer && STOPS)) {
             u64 us = left > 0 ? (u64)left / 80 : 20;
             lv2syscall1(141, us > 200 ? 200 : us < 20 ? 20 : us);
             continue;
         }
-        sysMutexLock(interrupts_off[1], 0);
-        if (!STOPS && (s64)(alarm_at - now()) <= 0) {
-            alarm_at = now() + 0x7FFFFFFF;
-            in_handler[0].depth = 1;
-            running[0]++;
-            task_switch(&native_sp[0], new_stack(handler_stack[0], STACK, timer_stack));
-            in_handler[0].depth = 0;
+        sysMutexLock(interrupts_off[cpu_timer], 0);
+        if (!(cpu_timer && STOPS) && (s64)(alarms[cpu_timer] - now()) <= 0) {
+            alarms[cpu_timer] = now() + 0x7FFFFFFF;
+            in_handler[n].depth = 1;
+            running[n]++;
+            task_switch(&native_sp[n], new_stack(handler_stack[n], STACK, cpu_timer ? timer_stack : task_timer_stack));
+            in_handler[n].depth = 0;
         }
-        sysMutexUnlock(interrupts_off[1]);
+        sysMutexUnlock(interrupts_off[cpu_timer]);
     }
 }
 
@@ -478,7 +491,7 @@ void log_drive(void)
     LOG("quit flag %x\n", (unsigned)*(volatile uint8_t *)(uintptr_t)0x934161);
     for (u32 i = requests > REQUESTS ? requests - REQUESTS : 0; i < requests; i++) {
         struct request *q = &request[i % REQUESTS];
-        LOG("  request %u: %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
+        LOG("  request %u (%u ms): %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)((q->at - request[requests > REQUESTS ? requests % REQUESTS : 0].at) * 821 / 1000), (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
     }
     for (u32 at = 0xb53a00; at < 0xb53a00 + 0x100; at += 32)
         LOG("  drive registers: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
@@ -771,6 +784,11 @@ static void watch(void *arg)
     (void)arg;
     for (u32 n = 0; n < 4; n++) {
         lv2syscall1(141, 2000000);
+        LOG("    [drive state %x, command %x, data %x of %x, sent %x now %x, flags %x; channel: %08x %08x %08x %08x, room %08x %08x]\n",
+            (unsigned)U32(0x2458208), (unsigned)U32(0x245820C), (unsigned)U32(0x2458208 + 208), (unsigned)U32(0x2458208 + 212),
+            (unsigned)U32(0x2458208 + 228), (unsigned)U32(0x2458208 + 224), (unsigned)U32(0x2458208 + 220), (unsigned)U32(SPU_LS(0) + 0x2AFD0),
+            (unsigned)U32(SPU_LS(0) + 0x2AFD4), (unsigned)U32(SPU_LS(0) + 0x2AFD8), (unsigned)U32(SPU_LS(0) + 0x2AFDC),
+            (unsigned)U32(SPU_LS(0) + 0x2B170), (unsigned)U32(SPU_LS(0) + 0x2B174));
         LOG("[now: task %s, pending %x%08x, timer %u, interrupts", current ? current->name : "none", (unsigned)(pending >> 32),
             (unsigned)pending, (unsigned)running[0]);
         for (u32 i = 1; i < handlers; i++)
@@ -812,7 +830,7 @@ void run_emulator(void)
     /* Generated code has PS2 values in every register. Its helpers take the stack from here (0x37b8 in the original), below
      * the functions that started it. */
     U64(0x74F7B8) = PTR(cpu_stack) + CPU_STACK - 0x8000;
-    DEADLINE = alarm_at = now() + 0x7FFFFFFF;               /* the handler reads the time as DEADLINE minus the decrementer */
+    DEADLINE = alarms[0] = alarms[1] = now() + 0x7FFFFFFF;               /* the handler reads the time as DEADLINE minus the decrementer */
     for (u32 i = 0; i < TASKS; i++)
         task[i].sp = new_stack(task_stack[i], STACK, task_body);
     handlers = 1;
@@ -827,7 +845,8 @@ void run_emulator(void)
 #ifndef CONSOLE
     sysThreadCreate(&thread, graphics_stand_in, NULL, 200, 0x4000, 0, (char *)"graphics stand-in");
 #endif
-    sysThreadCreate(&thread, timer_thread, NULL, 200, 0x4000, 0, (char *)"timer");
+    sysThreadCreate(&thread, timer_thread, (void *)1, 200, 0x4000, 0, (char *)"timer");
+    sysThreadCreate(&thread, timer_thread, (void *)0, 200, 0x4000, 0, (char *)"task timer");
     sysThreadCreate(&thread, cpu_thread, NULL, 1001, 0x4000, 0, (char *)"main CPU");
     U64(0x933F80 + 0x1D8) |= 0x20000000;                    /* launch setting: the image comes from its menu */
     current = next_task();
