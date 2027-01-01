@@ -485,6 +485,7 @@ void sample_cpu(void)
     save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);
     save("/dev_hdd0/tmp/port_state.bin", 0x748000, 0x10000);
     save("/dev_hdd0/tmp/port_stack.bin", 0x800000, 0x10000);
+    save("/dev_hdd0/tmp/port_ram.bin", EE_BASE, 0x100000);
     save("/dev_hdd0/tmp/port_timer.bin", PTR(handler_stack), STACK);
     LOG("timer stack at %x\n", (unsigned)PTR(handler_stack));
     s32 gone = unmap(EE_BASE);

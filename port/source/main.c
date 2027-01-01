@@ -330,7 +330,9 @@ static void set_up_2(void)
     STEP(0x20360, 0, 0, 0, 0);
     /* Memory for USB and Bluetooth. Their tasks do not run, because GameOS has the devices, but other code uses the memory. */
     U64(0x934958 + 0x20) = U64(0x934958 + 0x28) = memory(0x60000);      /* its pool: address, address for devices */
+    U64(0x934988 + 0x20) = U64(0x934988 + 0x28) = memory(0x80000);      /* the next one holds the object made at 0xb28c4 */
     STEP(0xB9D54, 0, 0, 0, 0);
+    STEP(0xB28C4, 0, 0, 0, 0);                                          /* the USB controller that PS2 programs see */
     U64(0x2456608) = U64(0x2456618) = PTR(pads);
     STEP(0x133C80, 0, 0, 0, 0);
     STEP(0x12BE04, 0, 0, 0, 0);
