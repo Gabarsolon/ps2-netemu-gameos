@@ -327,7 +327,7 @@ static u64 new_stack(u8 *stack, u32 size, void (*code)(void))
     return sp;
 }
 
-#define REQUESTS 260
+#define REQUESTS 100
 static struct request { u32 op, address, value, pc, at; } request[REQUESTS];
 static u32 requests;
 
@@ -336,7 +336,7 @@ static void interrupt_entry(void *arg)
     u32 n = (u32)PTR(arg);
     u32 plug = starts[n].plug;
     u32 at = SPU_LS(plug - 1);
-    int tell = plug - 1 < RAW_SPUS && running[n] < 300;      /* test help: what the SPU program asks for */
+    int tell = plug - 1 < RAW_SPUS && running[n] < (plug == 1 ? 10 : 300);      /* test help: what the SPU program asks for */
     if (tell)
         LOG("  SPU %u stops: %x at %x, %08x %08x %08x %08x\n", (unsigned)plug - 1, (unsigned)U32(at + 0x44024),
             (unsigned)U32(at + 0x44034), (unsigned)U32(at + 0x2C090), (unsigned)U32(at + 0x2C094), (unsigned)U32(at + 0x2C098),
@@ -489,9 +489,10 @@ static void save(const char *name, u32 from, u32 size)
 void log_drive(void)
 {
     LOG("quit flag %x\n", (unsigned)*(volatile uint8_t *)(uintptr_t)0x934161);
-    for (u32 i = requests > REQUESTS ? requests - REQUESTS : 0; i < requests; i++) {
+    u32 end = requests;                                     /* it keeps counting */
+    for (u32 i = end > REQUESTS ? end - REQUESTS : 0; i < end; i++) {
         struct request *q = &request[i % REQUESTS];
-        LOG("  request %u (%u ms): %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)((q->at - request[requests > REQUESTS ? requests % REQUESTS : 0].at) * 821 / 1000), (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
+        LOG("  request %u (%u ms): %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)((q->at - request[end > REQUESTS ? end % REQUESTS : 0].at) * 821 / 1000), (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
     }
     for (u32 at = 0xb53a00; at < 0xb53a00 + 0x100; at += 32)
         LOG("  drive registers: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),

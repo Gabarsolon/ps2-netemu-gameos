@@ -49,7 +49,7 @@ static void sound_thread(void *arg)
                 registers[at / 4] = (uint16_t)entry;
                 U32(IOP + 0x27100 + at) = U32(IOP + 0x25080 + at);
             }
-            if (writes++ < 40)
+            if (writes++ < 10)
                 LOG("    sound register %x = %04x\n", (unsigned)at / 2, (unsigned)(entry & 0xFFFF));
             tail = (tail + 1) & 1023;
         }
