@@ -103,6 +103,47 @@ static void disk_setup(void)
     U64(object + 0xBC8) = iop + 0x10000;
 }
 
+/* Fonts come from the system flash, through a second driver (0x1e5a00..0x1e8900) with calls like those of stdio. A file is
+ * known by a number that is not 0. */
+enum { FLASH_FILES = 8 };
+static struct { int open; s32 fd; } flash[FLASH_FILES];
+
+static u64 flash_open(const char *path)
+{
+    for (u32 n = 0; n < FLASH_FILES; n++)
+        if (!flash[n].open) {
+            s32 r = sysLv2FsOpen(path, SYS_O_RDONLY, &flash[n].fd, 0, NULL, 0);
+            LOG("    flash file %s: %x\n", path, (unsigned)r);
+            flash[n].open = !r;
+            return r ? 0 : n + 1;
+        }
+    LOG("    flash file %s: too many are open\n", path);
+    return 0;
+}
+
+static s32 flash_file(u64 n) { return n - 1 < FLASH_FILES && flash[n - 1].open ? flash[n - 1].fd : -1; }
+
+static s64 flash_seek(u64 n, s64 offset, s32 from)
+{
+    u64 at = 0;
+    return sysLv2FsLSeek64(flash_file(n), offset, from, &at) ? -1 : (s64)at;
+}
+
+/* The result is the number of bytes asked for, as in the original, or 0. */
+static u64 flash_read(void *to, u64 size, u64 n)
+{
+    u64 done = 0;
+    return sysLv2FsRead(flash_file(n), to, size, &done) ? 0 : size;
+}
+
+static s64 flash_close(u64 n)
+{
+    s32 r = sysLv2FsClose(flash_file(n));
+    if (n - 1 < FLASH_FILES)
+        flash[n - 1].open = 0;
+    return r;
+}
+
 int file_call(struct frame *f, u32 number)
 {
     u64 *r = f->r;
@@ -120,6 +161,11 @@ int file_call(struct frame *f, u32 number)
     case FILE_CALLS + 4: r[3] = file_stat((u32)r[3], (u32)r[4]); return 1;
     case FILE_CALLS + 5: r[3] = file_next((u32)r[3], (u32)r[4]); return 1;
     case FILE_CALLS + 6: disk_setup(); r[3] = 1; return 1;
+    case FILE_CALLS + 7: r[3] = flash_open((const char *)(uintptr_t)r[3]); return 1;
+    case FILE_CALLS + 8: r[3] = flash_read((void *)(uintptr_t)r[3], (u64)(u32)r[4] * (u32)r[5], r[6]); return 1;
+    case FILE_CALLS + 9: r[3] = flash_seek(r[3], (s64)r[4], (s32)r[5]) < 0 ? (u64)-1 : 0; return 1;
+    case FILE_CALLS + 10: r[3] = (u64)flash_seek(r[3], 0, 1); return 1;
+    case FILE_CALLS + 11: r[3] = (u64)flash_close(r[3]); return 1;
     }
     return 0;
 }
