@@ -144,6 +144,8 @@ static void replaced(struct frame *f, u32 number)
     case 12:                                                /* message to the display (0) or system manager (2) */
         LOG("    message to %u: %08x %08x %08x\n", (unsigned)r[3], (unsigned)U32((u32)r[4]), (unsigned)U32((u32)r[4] + 4),
             (unsigned)U32((u32)r[4] + 8));
+        if (r[3] == 0 && U32((u32)r[4] + 4) == 0x04000001)
+            display_mode_changed();
         if (r[3] == 0)
             U32(0x949E70) = 0xFFFFFFFFu;        /* the message it waits for has arrived */
         else {
@@ -179,6 +181,17 @@ static void replaced(struct frame *f, u32 number)
         LOG("  memory \"%s\", %x bytes at %x\n", (char *)(uintptr_t)r[3], (unsigned)r[4], (unsigned)at);
         U64((u32)r[5]) = at;
         U64((u32)r[6]) = at;
+        return;
+    }
+    case 24: case 25: {                                     /* signals to the SPU whose address is in 0xb53000 */
+        u32 to = (u32)r[number == 24 ? 9 : 11] + 0x400C, bits = number == 24 ? 1 : 0x800;
+        static u32 shown;
+        if (!shown++)
+            LOG("    picture signals go to %x\n", (unsigned)to);
+        if (to == SPU_SHADOW + 0x5400C)
+            sound_signal(bits);
+        else
+            U32(to) = bits;
         return;
     }
     case 23: {                                              /* message in an SPU's interrupt mailbox: address of the SPU in r29 */

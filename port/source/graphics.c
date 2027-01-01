@@ -77,6 +77,11 @@ static void set_high_half(u32 at, u64 address)
     __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0; isync" : : "b"(at));
 }
 
+u32 graphics_driver_page(void)
+{
+    return (u32)driver_info;
+}
+
 void graphics_connect(void)
 {
     static const u32 uses_control[] = {0x1B500, 0x1B5F0, 0x1BEE4, 0x1BEE8, 0x285884, 0x285F78}, uses_reports[] = {0x1157BC, 0x285890};

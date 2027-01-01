@@ -106,8 +106,10 @@ static void clean_up(void)
         for (u32 class = 0; class <= 2; class++) {
             lv2syscall3(151, n, class, 0);                                  /* interrupt mask: none */
         }
+    sound_state();
     shutting_down = 1;
     LOG("threads stop\n");
+    sound_stop();
     sleep_us(20000);
     for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
         *(volatile u32 *)(uintptr_t)(SPU_LS(n) + 0x4401C) = 0;              /* run control: stop */
@@ -350,6 +352,7 @@ static void set_up_2(void)
     STEP(0x20588, 0, 0, 0, 0);
     /* 0x1cc90, 0x1bfbc and 0x1e584 set the video mode through the display's registers. GameOS has them. */
     graphics_watch();
+    display_start();
     STEP(0x20360, 0, 0, 0, 0);
     /* Memory for USB and Bluetooth. Their tasks do not run, because GameOS has the devices, but other code uses the memory. */
     U64(0x934958 + 0x20) = U64(0x934958 + 0x28) = memory(0x60000);      /* its pool: address, address for devices */
@@ -364,7 +367,7 @@ static void set_up_2(void)
     STEP(0x200E4, 0, 0, 0, 0);
     STEP(0x122B68, 0, 0, 0, 0);
     STEP(0x20094, 0, 0, 0, 0);
-    /* 0x1ff18 starts the sound program (SPU 1) and waits for its message. It has no SPU yet, so there is no sound. */
+    sound_start();
     STEP(0x1EC84, 0, 0, 0, 0);
     STEP(0x1FBC0, 0, 0, 0, 0);
     STEP(0x1F54C, 0, 0, 0, 0);
@@ -383,7 +386,6 @@ static void set_up_2(void)
         lv2syscall2(196, modes[i].spu, modes[i].mode);
         LOG("SPU %u signal mode: %x\n", (unsigned)modes[i].spu, (unsigned)p1);
     }
-    sound_stand_in(memory(0x10000));
     LOG("second part done\n");
 }
 

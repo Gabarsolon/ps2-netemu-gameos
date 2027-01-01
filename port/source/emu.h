@@ -58,7 +58,10 @@ void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
 void flip_done(void);
-void sound_stand_in(u32 buffer);                            /* sound.c */
+void sound_start(void);                                     /* sound.c */
+void sound_signal(u32 bits);
+void sound_state(void);
+void sound_stop(void);
 void graphics_open(void);
 s32 graphics_close(void);
 void sleep_us(u32 us);
@@ -76,4 +79,7 @@ s32 with_small_pages(s32 (*open)(void));                        /* kernel.c, con
 s32 map_local_store(u32 context, u32 io, u32 address, u32 size, u64 flags);
 s32 graphics_attribute(u32 what, u64 a, u64 b, u64 c, u64 d);
 void graphics_connect(void);
+u32 graphics_driver_page(void);
+void display_start(void);                                   /* display.c */
+void display_mode_changed(void);
 #endif

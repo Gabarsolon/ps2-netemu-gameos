@@ -1,0 +1,84 @@
+/* In the sound and picture program, see tools/spuglue.py. Addresses below 0x40000 are in its local store. */
+#include "common.h"
+
+#define HERE(a) ((volatile unsigned *)(a))
+extern volatile unsigned result[4];
+static unsigned pending, polls, working, left;
+static volatile unsigned block[0x320 / 4] __attribute__((aligned(128)));
+
+/* Signals that the program has not seen yet. The data they are about is in the shadow: two blocks of 64 bytes that the I/O
+ * program has filled. */
+static void poll(void)
+{
+    unsigned new = signal(0);
+    if (!new)
+        return;
+    pending |= new;
+    move(HERE(0x2E000), SHADOW + 0x2E000, 64, MFC_GET_CMD);
+    move(HERE(0x2E200), SHADOW + 0x2E200, 64, MFC_GET_CMD);
+    wait_for(1u << TAG);
+}
+
+void count(void)
+{
+    poll();
+    result[0] = pending != 0;
+}
+
+void read(void)
+{
+    while (!pending)
+        poll();
+    result[0] = pending;
+    pending = 0;
+}
+
+/* Before the program offers its blocks to the I/O program: two of them carry data from here. */
+void record(void)
+{
+    move(HERE(0x2E080), SHADOW + 0x2E080, 64, MFC_PUT_CMD);
+    move(HERE(0x2E280), SHADOW + 0x2E280, 64, MFC_PUT_CMD);
+    wait_for(1u << TAG);
+}
+
+static void copy(unsigned from, unsigned to)
+{
+    for (; from < to; from += 16)
+        *(volatile vector unsigned *)from = *(volatile vector unsigned *)((unsigned)block + from - 0x1A100);
+}
+
+/* Once per round of the main loop, 48000 times a second. The main CPU asks for a picture with a block of values at 0x1a100;
+ * its first word is not 0 until the picture is done. */
+void picture(void)
+{
+    static volatile unsigned zero[4] __attribute__((aligned(16)));
+    if (polls++ & 7)
+        return;
+    move(block, SHADOW + 0x1A100, 0x320, MFC_GET_CMD);
+    wait_for(1u << TAG);
+    HERE(0x1A150)[0] = block[0x50 / 4];                     /* is the PS2's video output on? */
+    if (!HERE(0x1A100)[0]) {
+        if (working) {
+            working = 0;
+            move(zero, SHADOW + 0x1A100, 4, MFC_PUT_CMD);
+            wait_for(1u << TAG);
+        } else if (block[0]) {
+            move(block, SHADOW + 0x1A100, 0x320, MFC_GET_CMD);  /* again: the first word was the last one written */
+            wait_for(1u << TAG);
+            copy(0x1A120, 0x1A150);
+            copy(0x1A160, 0x1A1E0);
+            copy(0x1A280, 0x1A420);
+            working = 1;
+            HERE(0x1A100)[0] = block[0];
+        }
+    }
+    if (left++ & 15)
+        return;
+    /* settings from the main CPU, and two values for it */
+    move(HERE(0x2E784), SHADOW + 0x2E784, 4, MFC_GET_CMD);
+    move(HERE(0x2E7C0), SHADOW + 0x2E7C0, 32, MFC_GET_CMD);
+    move(HERE(0x35150), SHADOW + 0x35150, 16, MFC_GET_CMD);
+    move(HERE(0x2E788), SHADOW + 0x2E788, 8, MFC_PUT_CMD);
+    move(HERE(0x35140), SHADOW + 0x35140, 4, MFC_PUT_CMD);
+    wait_for(1u << TAG);
+}

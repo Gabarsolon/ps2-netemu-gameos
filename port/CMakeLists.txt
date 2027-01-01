@@ -10,7 +10,14 @@ string(REPLACE "= 0x10000 +" "= 0x8000000 +" SCRIPT "${SCRIPT}")
 string(REPLACE "ALIGN(256M)" "ALIGN(1M)" SCRIPT "${SCRIPT}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/port.ld" "${SCRIPT}")
 
-add_executable(port source/main.c source/calls.c source/graphics.c source/sched.c source/files.c source/kernel.c source/sound.c source/trap.S)
+add_executable(port source/main.c source/calls.c source/graphics.c source/sched.c source/files.c source/kernel.c source/sound.c source/display.c source/trap.S)
+get_filename_component(SDK_BIN ${CMAKE_C_COMPILER} DIRECTORY)
+file(GLOB GLUE ${CMAKE_CURRENT_SOURCE_DIR}/spu/*)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/spu_glue.h
+  COMMAND python ${CMAKE_CURRENT_SOURCE_DIR}/../tools/spuglue.py ${SDK_BIN}/../../spu/bin/spu-elf-gcc ${CMAKE_CURRENT_BINARY_DIR}/spu_glue.h
+  DEPENDS ${GLUE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/spuglue.py)
+target_sources(port PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/spu_glue.h)
+target_include_directories(port PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 set_target_properties(port PROPERTIES C_STANDARD 11)
 target_compile_options(port PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wall>)
 if(DEFINED TRAP_AFTER)
