@@ -1,5 +1,6 @@
 /* The graphics chip. The emulator opens it through the hypervisor (0x1c2e4); here GameOS does that. */
 #include <sys/lv2_syscall.h>
+#include <sys/thread.h>
 #include "emu.h"
 
 /* What 0x1c2e4 stores for the rest of the emulator. */
@@ -38,13 +39,13 @@ void graphics_open(void)
 static void set_high_half(u32 at, u64 address)
 {
     U32(at) = (U32(at) & 0xFFFF0000u) | (u32)(address >> 16 & 0xFFFF);
-    __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0; isync" : : "r"(at));
+    __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0; isync" : : "b"(at));
 }
 
 void graphics_connect(void)
 {
-    static const u32 uses_control[] = {0x1BEE4, 0x1BEE8, 0x285F78}, uses_reports[] = {0x1157BC};
-    for (u32 i = 0; i < 3; i++)
+    static const u32 uses_control[] = {0x1B500, 0x1B5F0, 0x1BEE4, 0x1BEE8, 0x285884, 0x285F78}, uses_reports[] = {0x1157BC};
+    for (u32 i = 0; i < sizeof uses_control / 4; i++)
         set_high_half(uses_control[i], control);
     set_high_half(uses_reports[0], reports);
     U32(GRAPHICS + CONTEXT) = context;
@@ -55,4 +56,43 @@ void graphics_connect(void)
     U64(GRAPHICS + REPORTS) = reports;
     U64(GRAPHICS + REPORTS_SIZE) = 0x10000;
     LOG("  graphics driver version %x\n", (unsigned)U32((u32)driver_info));
+}
+
+/* LV1 225 and LV2 674 have the same operations. */
+static s32 attribute(u32 what, u64 a, u64 b, u64 c, u64 d) { lv2syscall6(674, context, what, a, b, c, d); return (s32)p1; }
+s32 graphics_attribute(u32 what, u64 a, u64 b, u64 c, u64 d)
+{
+    s32 r = attribute(what, a, b, c, d);
+    LOG("    graphics attribute %x(%x %x%08x %x%08x %x): %x\n", (unsigned)what, (unsigned)a, (unsigned)(b >> 32), (unsigned)b,
+        (unsigned)(c >> 32), (unsigned)c, (unsigned)d, (unsigned)r);
+    return r;
+}
+
+static s32 map(u32 io, u32 address, u32 size, u64 flags) { lv2syscall5(672, context, io, address, size, flags); return (s32)p1; }
+s32 graphics_map(u32 io, u32 address, u32 size, u64 flags)
+{
+    s32 r = map(io, address, size, flags);
+    LOG("    graphics sees %x (%x bytes) at %x: %x\n", (unsigned)address, (unsigned)size, (unsigned)io, (unsigned)r);
+    return r;
+}
+
+/* Says now and then what the graphics chip is at, for as long as something waits for it. */
+static void watch(void *unused)
+{
+    (void)unused;
+    for (u32 n = 0; n < 4; n++) {
+        lv2syscall1(141, 3000000);                          /* sleep 3 seconds */
+        u32 put = U32((u32)control + 0x40), get = U32((u32)control + 0x44);
+        LOG("    [graphics: put %x, get %x, ref %x", (unsigned)put, (unsigned)get, (unsigned)U32((u32)control + 0x48));
+        for (u32 i = 0; get >= 0x4000000 && get < 0x5700000 && i < 8; i++)
+            LOG(" %08x", (unsigned)U32(get + 0xB0000000u + i * 4));
+        LOG("]\n");
+    }
+    sysThreadExit(0);
+}
+
+void graphics_watch(void)
+{
+    sys_ppu_thread_t id;
+    sysThreadCreate(&id, watch, NULL, 100, 0x4000, 0, (char *)"graphics watch");
 }

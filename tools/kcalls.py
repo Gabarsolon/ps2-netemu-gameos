@@ -21,7 +21,11 @@ STUBS, STUBS_END = 0x10000, 0x15C00
 FRAME = 0x500
 LOW_CALLS = (0x3960, 0x39B0, 0x3A00, 0x3A50, 0x3AA0, 0x3AF0)
 # Functions of the old kernel that the rest still calls. The port answers them; the number says which one it is.
-REPLACED = {0x16000: 1, 0x1609C: 2, 0x160FC: 3, 0x16178: 4, 0x1622C: 5, 0x16490: 6, 0x16550: 7, 0x16790: 8, 0x1637C: 9}
+REPLACED = {0x16000: 1, 0x1609C: 2, 0x160FC: 3, 0x16178: 4, 0x1622C: 5, 0x16490: 6, 0x16550: 7, 0x16790: 8, 0x1637C: 9, 0x11415C: 10, 0x11810C: 12}
+# Single instructions that only work with the old kernel: address: (old word, new word).
+FIXES = {}
+# Instructions that the port carries out itself: the stub returns behind them.
+SITES = {0x195F4: 11}                       # next SPU's address while the SPU programs are copied
 NEVER = ((0x16000, 0x16E74), (0x16E74, 0x18F88), (0x1183A8, 0x118850))
 TRAP = 0x7FE00008
 
@@ -84,6 +88,11 @@ def main():
             sites += 1
     for a, n in REPLACED.items():
         put(a, [branch(a, stub(0, n))])
+    for a, n in SITES.items():
+        put(a, [branch(a, stub(a + 4, n))])
+    for a, (old, new) in FIXES.items():
+        assert code[(a - START) // 4] == old, hex(a)
+        put(a, [new])
     low = {t: stub(0, t) for t in LOW_CALLS}
     calls = 0
     for i, w in enumerate(code):

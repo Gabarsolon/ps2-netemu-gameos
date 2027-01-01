@@ -64,14 +64,15 @@ u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d)
 
 /* --- memory --- */
 #define PAGE_64K 0x200
+#define PAGE_1M 0x400
 #define PPU_SPU 0
-static s32 reserve(u32 size, u32 *a) { lv2syscall4(330, size, PAGE_64K, 0x10000000, PTR(a)); return (s32)p1; }
-static s32 shm_create(u32 size, u32 *id) { lv2syscall4(332, 0xFFFF000000000000ULL, size, PAGE_64K, PTR(id)); return (s32)p1; }
+static s32 reserve(u32 size, u32 page, u32 *a) { lv2syscall4(330, size, page, 0x10000000, PTR(a)); return (s32)p1; }
+static s32 shm_create(u32 size, u32 page, u32 *id) { lv2syscall4(332, 0xFFFF000000000000ULL, size, page, PTR(id)); return (s32)p1; }
 static s32 shm_map(u32 a, u32 id) { lv2syscall3(334, a, id, 0x40000); return (s32)p1; }
 
-enum { EE_LOW, EE_HIGH, EE_ROM, IOP_RAM, IOP_SPAD, SPU2_RAM, SOUND, SCRATCH, VU0_DATA, GS_MEM, RING, BLOCKS };
-static const u32 block_size[BLOCKS] = {0x100000, 0x1F00000, 0x400000, 0x200000, 0x10000, 0x200000, 0x10000, 0x10000,
-                                       0x10000, 0x1700000, 0x1000000};
+enum { EE_LOW, EE_HIGH, EE_ROM, IOP_RAM, IOP_SPAD, SPU2_RAM, SOUND, SCRATCH, VU0_DATA, GS_MEM, RING, SPU5, SPU6, SPU7, BLOCKS };
+static const u32 block_size[BLOCKS] = {0x100000, 0x1F00000, 0x400000, 0x200000, 0x10000, 0x200000, 0x10000, 0x100000,
+                                       0x10000, 0x1700000, 0x1000000, 0x60000, 0x60000, 0x60000};
 static const struct { u32 at, block; } view[] = {
     {EE_BASE, EE_LOW},              {EE_BASE + 0x100000, EE_HIGH},
     {EE_BASE + 0x20000000, EE_LOW}, {EE_BASE + 0x20100000, EE_HIGH}, {EE_BASE + 0x30100000, EE_HIGH},
@@ -79,12 +80,17 @@ static const struct { u32 at, block; } view[] = {
     {IOP_BASE, IOP_RAM},            {IOP_BASE + 0x1F800000, IOP_SPAD}, {IOP_BASE + 0x1FC00000, EE_ROM},
     {SPU2_BASE, SPU2_RAM},          {SPU2_BASE + 0x200000, SPU2_RAM},  {SOUND_BASE, SOUND},
     {0x91000000, VU0_DATA},         {GS_BASE, GS_MEM},             {RING_BASE, RING},
+    {SPU_SHADOW, SPU5}, {SPU_SHADOW + 0x100000, SPU6}, {SPU_SHADOW + 0x200000, SPU7},
 };
 
-static void window(u32 size, u32 wanted)
+/* The graphics chip can only use memory in 1 MiB pages, and all of a 256 MiB range has to have the same page size. The
+ * scratchpad shares its range with the graphics memory. */
+static u32 page_of(u32 block) { return block == SCRATCH || block == GS_MEM ? PAGE_1M : PAGE_64K; }
+
+static void window(u32 size, u32 page, u32 wanted)
 {
     u32 base = 0;
-    s32 r = reserve(size, &base);
+    s32 r = reserve(size, page, &base);
     if (r || base != wanted) {
         LOG("window: %x at %x instead of %x\n", (unsigned)r, (unsigned)base, (unsigned)wanted);
         leave("no address window");
@@ -97,11 +103,11 @@ static void map_memory(void)
     s32 r;
     /* The graphics context takes a free 256 MiB range for itself. The PS2 window has one it does not need, at
      * 0xa0000000, and the order of these three steps leaves exactly that one. */
-    window(0x60000000u, EE_BASE);
+    window(0x60000000u, PAGE_64K, EE_BASE);
     graphics_open();
-    window(0x10000000u, 0xB0000000u);
+    window(0x10000000u, PAGE_1M, 0xB0000000u);
     for (u32 i = 0; i < BLOCKS; i++)
-        if ((r = shm_create(block_size[i], &id[i])) != 0) {
+        if ((r = shm_create(block_size[i], page_of(i), &id[i])) != 0) {
             LOG("memory block %u, %x bytes: %x\n", (unsigned)i, (unsigned)block_size[i], (unsigned)r);
             leave("not enough memory");
         }
@@ -178,6 +184,55 @@ static void set_up(void)
     LOG("first part done\n");
 }
 
+/* tools/spudma.py gives each SPU program a table that turns its addresses into addresses of this process. These
+ * entries were open there. Each one is the new address minus the SPU address it belongs to, modulo 2^32. */
+static void finish_spu_tables(void)
+{
+    static const struct { u32 word, value; } open[] = {
+        {0x1C1CE34, 0x757000 - 0xD0000000u}, {0x1C56934, 0x757000 - 0xD0000000u}, {0x8B3634, 0x757000 - 0xD0000000u},
+        {0x8BF234, 0x757000 - 0xD0000000u},  {0x1C7F034, 0x757000 - 0xD0000000u}, {0x1CCB134, 0x757000 - 0xD0000000u},
+        {0x1C5690C, 0xC0000000u - 0x30000000u},                     /* video memory */
+        {0x8BF240, RING_BASE},
+        {0x8B3604, 0x9100C000u - 0x11004000u},                      /* VU0 data memory, for DMA from EE memory */
+    };
+    for (u32 i = 0; i < sizeof open / sizeof *open; i++)
+        U32(open[i].word) = open[i].value;
+}
+
+static void set_up_2(void)
+{
+    u32 to = EE_BASE + 0x1FC00000;
+    memset((void *)to, 0, 0x400000);
+    memcpy((void *)to, (void *)0x950A00, 0xB20A00 - 0x950A00);          /* the PS2's ROM */
+    finish_spu_tables();
+    U64(0x1BD9800 + 0x3000) = 0x4300;                                   /* see tools/spuaddr.py */
+    LOG("second part\n");
+    STEP(0x191BC, 0, 0, 0, 0);
+    STEP(0x1E808, 0xB46100, 0, 0, 0);
+    STEP(0x20588, 0, 0, 0, 0);
+    /* 0x1cc90, 0x1bfbc and 0x1e584 set the video mode through the display's registers. GameOS has them. */
+    graphics_watch();
+    STEP(0x20360, 0, 0, 0, 0);
+    STEP(0xB9D54, 0, 0, 0, 0);
+    STEP(0x133C80, 0, 0, 0, 0);
+    STEP(0x12BE04, 0, 0, 0, 0);
+    STEP(0x137AF8, 0, 0, 0, 0);
+    STEP(0x1D768, 0, 0, 0, 0);
+    STEP(0x200E4, 0, 0, 0, 0);
+    STEP(0x122B68, 0, 0, 0, 0);
+    STEP(0x20094, 0, 0, 0, 0);
+    STEP(0x1FF18, 0, 0, 0, 0);
+    STEP(0x1EC84, 0, 0, 0, 0);
+    STEP(0x1FBC0, 0, 0, 0, 0);
+    STEP(0x1F54C, 0, 0, 0, 0);
+    STEP(0x1FC38, 0, 0, 0, 0);
+    STEP(0x1FB80, 0, 0, 0, 0);
+    STEP(0x1F900, 0, 0, 0, 0);
+    STEP(0x1FAB0, 0, 0, 0, 0);
+    STEP(0x1E724, 0, 0, 0, 0);
+    LOG("second part done\n");
+}
+
 int main(void)
 {
     u64 toc, tls;
@@ -195,5 +250,6 @@ int main(void)
     constructors();
     LOG("constructors done\n");
     set_up();
+    set_up_2();
     leave("end of what exists");
 }

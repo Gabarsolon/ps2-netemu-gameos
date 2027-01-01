@@ -15,6 +15,7 @@ import fixedaddr as f
 import highaddr as h
 
 OLD, NEW = 0x40000000, 0xE0000000
+RAW, SHADOW = 5, 0x7F000000         # GameOS gives 5 raw SPUs; SPU 5, 6, 7 are ordinary memory 0x100000 apart at SHADOW
 TABLE, TABLE_END = 0x74F940, 0x750000
 DUMMY = 0x1BD9800                   # +0x3000..+0x5018 is used; the dead buffer starts at 0x1bdc7a0
 DUMMY_MFC = 0x4300                  # at DUMMY + 0x3000: "MFC stopped, queue empty", the code waits for these bits
@@ -37,7 +38,8 @@ DROPPED = [0x19234, 0x1923C, 0x19244,                       # segment table of t
 def moved(v):
     """New address of an old SPU address, or None."""
     if OLD <= v < OLD + 8 * 0x80000:
-        return NEW + ((v - OLD) >> 19 << 20) + (v & 0x7FFFF)
+        n = (v - OLD) >> 19
+        return (NEW + (n << 20) if n < RAW else SHADOW + (n - RAW << 20)) + (v & 0x7FFFF)
     if OLD + 0x10000000 <= v < OLD + 0x10400000 and v & 0x70000 == 0x60000:
         return DUMMY + (v & 0xFFFF)
     return None

@@ -57,6 +57,26 @@ static void hypervisor(struct frame *f, u32 number)
     case 66: raw_spu(154, a, b, c); return;
     case 67: raw_spu(155, a, b, PTR(&stat)); f->r[4] = stat; return;
     case 27: return;                                        /* the interrupt thread ends the interrupt */
+    case 9: return;                                         /* give up the processor */
+    case 91:                                                /* fixed values of the console: none */
+        LOG("    value %x%08x %x%08x %x%08x\n", (unsigned)(b >> 32), (unsigned)b, (unsigned)(c >> 32), (unsigned)c,
+            (unsigned)(f->r[6] >> 32), (unsigned)f->r[6]);
+        f->r[3] = (u64)-6;
+        f->r[4] = f->r[5] = 0;
+        return;
+    case 163:                                               /* read from a virtual serial port: nothing there */
+        f->r[4] = 0;
+        return;
+    case 162:                                               /* write to one: port, address, size */
+        LOG("    port %u takes %u bytes: %08x %08x %08x %08x\n", (unsigned)a, (unsigned)c, (unsigned)U32((u32)b),
+            (unsigned)U32((u32)b + 4), (unsigned)U32((u32)b + 8), (unsigned)U32((u32)b + 12));
+        f->r[4] = c;
+        return;
+    case 225:                                               /* a refusal is in the log; the set-up goes on without it */
+        graphics_attribute((u32)b, c, f->r[6], f->r[7], f->r[8]);
+        return;
+    case 227: f->r[4] = 0; return;                          /* graphics interrupt status */
+    case 228: return;                                       /* display attributes: GameOS has the display */
     default: f->r[3] = a; unknown(f, "hypervisor call", number);
     }
 }
@@ -78,8 +98,35 @@ static void replaced(struct frame *f, u32 number)
         return;
     case 1: case 4:
         return;
+    case 2:                                                 /* memory for the graphics chip */
+        r[3] = (u64)graphics_map((u32)r[4], (u32)r[5], (u32)r[6], r[7]);
+        return;
     case 8:                                                 /* page table entries: everything is mapped already */
         r[3] = 0;
+        return;
+    case 10:                                                /* clears an SPU; GameOS has just created it, so its */
+        if (r[3] >= 0xE0500000u)                            /* registers need nothing */
+            return;
+        for (u32 at = (u32)r[3]; at < (u32)r[3] + 0x40000; at += 4)
+            *(volatile u32 *)(uintptr_t)at = 0;
+        return;
+    case 12:                                                /* message to the display (0) or system manager (2) */
+        LOG("    message to %u: %08x %08x %08x\n", (unsigned)r[3], (unsigned)U32((u32)r[4]), (unsigned)U32((u32)r[4] + 4),
+            (unsigned)U32((u32)r[4] + 8));
+        if (r[3] == 0)
+            U32(0x949E70) = 0xFFFFFFFFu;        /* the message it waits for has arrived */
+        else {
+            *(volatile uint8_t *)(uintptr_t)(u32)r[4] = 0;
+            /* It first expects an answer of type 0xb, then the launch settings, type 0xa. 0x11c894 reads those:
+             * their size is at +0x12, and no settings means its own defaults. */
+            static int answers;
+            *(volatile uint16_t *)(uintptr_t)(0xB46100 + 0x3188) = answers++ ? 0xA : 0xB;
+            *(volatile uint16_t *)(uintptr_t)(0xB46100 + 0x3192) = 0;
+        }
+        r[3] = 0;
+        return;
+    case 11:                                                /* the address of the next SPU */
+        r[4] = r[4] == 0xE0400000u ? SPU_SHADOW : r[4] + 0x100000;
         return;
     default:
         unknown(f, "old kernel function", number);
@@ -92,6 +139,8 @@ static void kernel(struct frame *f, u32 number)
     case 0x10:
         LOG("the emulator gives up at %x, code %x\n", (unsigned)f->lr - 4, (unsigned)f->r[3]);
         leave("error in the emulator");
+    case 0x1002:                                            /* after a graphics tile is set; its kernel has no such call */
+        return;
     default:
         unknown(f, "kernel call", number);
     }

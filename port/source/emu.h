@@ -15,6 +15,7 @@
 #define SPU2_BASE 0x88000000u
 #define SOUND_BASE 0x88400000u
 #define RING_BASE 0x89000000u       /* 16 MiB of drawing data for VU1 */
+#define SPU_SHADOW 0x7F000000u      /* SPUs 5 to 7 in tools/spuaddr.py: GameOS has only 5 raw ones */
 #define GS_BASE 0xB4000000u
 #define SPU_LS(n) (0xE0000000u + (n) * 0x100000u)
 
@@ -37,5 +38,8 @@ void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
 void graphics_open(void);
+void graphics_watch(void);
+s32 graphics_map(u32 io, u32 address, u32 size, u64 flags);
+s32 graphics_attribute(u32 what, u64 a, u64 b, u64 c, u64 d);
 void graphics_connect(void);
 #endif

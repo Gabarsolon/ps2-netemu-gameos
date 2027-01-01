@@ -29,6 +29,7 @@ LNOP = 0x00200000
 EE, IOP, IOP_ROM, SPU2, SOUND, SPR = 0x40000000, 0x80000000, 0x90000000, 0x88000000, 0x88400000, 0xB0000000
 GS, VIDEO = 0xB0000000, 0xC0000000                          # GS: the memory itself starts at +0x4000000
 SPUS = 0xE0000000
+SHADOW = 0x70000000                                         # SPUs 5 to 7 are memory at 0x7f000000, see spuaddr.py
 RSX_IO, VU1_RING, PAGE17, AREA16, TRACE, VU0_IO = 'rsx_io', 'vu1_ring', 'page_0x17', 'area_0x16', 'trace', 'vu0_io'
 LATER = {RSX_IO: '0x80000000', VU1_RING: '0xc_00000000', PAGE17: '0x17_00000000', AREA16: '0x16_00000000',
          TRACE: '0x14_00000000', VU0_IO: '0x40_00000000'}   # old main CPU addresses
@@ -42,20 +43,20 @@ class Program:
 
 PROGRAMS = {
     'iop': Program(0x825580, 0x3CC80, (0x2E000, 0x3CC80), 118, 0x3CE00,
-                   {0: IOP, 1: IOP_ROM, 8: VIDEO, 0xD: PAGE17, 0xE: SPUS}, room=0x3F800,
+                   {0: IOP, 1: IOP_ROM, 8: VIDEO, 0xD: PAGE17, 7: SHADOW, 0xE: SPUS}, room=0x3F800,
                    high=(0x2EF24, 0x3163C, 0x316C4, 0x327AC, 0x33624), high_table={0: TRACE}),
     'spu2': Program(0x862200, 0x38400, (0, 0x1AB00), 143, 0x38400,
-                    {0: SPU2, 2: GS, 3: AREA16, 0xA: RSX_IO, 0xD: PAGE17, 0xE: SPUS, 0xF: SOUND}, room=0x3F000,
+                    {0: SPU2, 2: GS, 3: AREA16, 0xA: RSX_IO, 0xD: PAGE17, 7: SHADOW, 0xE: SPUS, 0xF: SOUND}, room=0x3F000,
                     lists=(0x17A2C, 0x17B54, 0x17D24, 0x17EEC, 0x17FE8)),
     'eedma': Program(0x89A600, 0x1A000, (0x12000, 0x19000), 75, 0x19000,
-                     {0: EE, 1: VU0_IO, 8: SPR, 9: SPR, 0xB: GS, 0xD: PAGE17, 0xE: SPUS}, room=0x1A000),
-    'vu1': Program(0x8B4600, 0xB000, (0x8000, 0x9100), 13, 0xAC00, {0xD: PAGE17, 0xE: SPUS}, room=0xB000,
+                     {0: EE, 1: VU0_IO, 8: SPR, 9: SPR, 0xB: GS, 0xD: PAGE17, 7: SHADOW, 0xE: SPUS}, room=0x1A000),
+    'vu1': Program(0x8B4600, 0xB000, (0x8000, 0x9100), 13, 0xAC00, {0xD: PAGE17, 7: SHADOW, 0xE: SPUS}, room=0xB000,
                    high=(0x8664, 0x8FBC), high_table={0: VU1_RING}),
-    'fe': Program(0x8BF600, 0x26C00, (0xC00, 0x16400), 76, 0x26C00, {0xA: RSX_IO, 0xB: GS, 0xD: PAGE17, 0xE: SPUS},
+    'fe': Program(0x8BF600, 0x26C00, (0xC00, 0x16400), 76, 0x26C00, {0xA: RSX_IO, 0xB: GS, 0xD: PAGE17, 7: SHADOW, 0xE: SPUS},
                   room=0x30000, lists=(0x40A0, 0x41BC, 0x12A28, 0x12D88, 0x10DF4, 0x110F8, 0x11B4C, 0x12CCC)),
-    'be': Program(0x8E6200, 0x10A00, (0x500, 0xF800), 32, 0x10A00, {0xA: RSX_IO, 0xB: GS, 0xE: SPUS}, room=0x14000),
+    'be': Program(0x8E6200, 0x10A00, (0x500, 0xF800), 32, 0x10A00, {0xA: RSX_IO, 0xB: GS, 7: SHADOW, 0xE: SPUS}, room=0x14000),
     'ipu': Program(0x8F6C00, 0x3A300, (0x31800, 0x39600), 47, 0x3A300,
-                   {0: EE, 8: SPR, 0xA: RSX_IO, 0xB: GS, 0xD: PAGE17, 0xE: SPUS}),
+                   {0: EE, 8: SPR, 0xA: RSX_IO, 0xB: GS, 0xD: PAGE17, 7: SHADOW, 0xE: SPUS}),
 }
 # The I/O program also reaches EE memory, as 0x2_00000000. These writes need a third table.
 IOP_EE = (0x3A654, 0x3A6C4, 0x3A6EC)
