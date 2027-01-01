@@ -197,8 +197,7 @@ Two ways:
   normal SPU, and `0x38328` keeps enough SPUs for them. Dropped: getting past that check would leave those groups without
   an SPU. So 5 SPUs are raw and one role has to run as an SPU thread. It should be a role whose local store the graphics
   chip does not use, which leaves IOP, SPU2, VU1 and EE DMA. Not designed yet.
-- **Local stores for the graphics chip: reading works.** Call 221 is reachable through call 10 but at first refused the local store, because
+- **Local stores for the graphics chip: works.** Call 221 is reachable through call 10 but at first refused the local store, because
   GameOS opens its graphics contexts with 1 MiB pages. 64 KiB pages need flag bit 2, which call 670 removes with the
-  instruction at `0x80000000000ebd88`. With `549b0536` changed to `549b053e` during call 670, the mapping was accepted and a copy out of
-  SPU 4 was right. The graphics chip then hung, probably because of a mistake in the test (see its README). Writing into
-  a local store and running commands from it are untested.
+  instruction at `0x80000000000ebd88`. With `549b0536` changed to `549b053e` during call 670, the mapping is
+  accepted. Copies out of SPU 4 and into it and commands read from it are all right (measured).
