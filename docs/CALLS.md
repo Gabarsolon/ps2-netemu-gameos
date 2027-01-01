@@ -273,6 +273,41 @@ The main CPU writes the address (`0xd0`) and the length (`0xe0`) of the decoder'
 (`0x29898`, `0x298f8`), without a signal, while the decoder is idle. The decoder changes both itself later. The glue in
 `port/spu/video.c` copies them only when the signal that starts the output (`0x90`) arrives.
 
+### Interrupts of raw SPUs
+**Read** in the kernel (4.93):
+- `0x8728` connects every one of these interrupts to hardware thread 0. Each gets the lowest free number.
+- An interrupt is off while its thread works. The mark for that is a bit at `+288` of the record of the hardware thread
+  (two records of 640 bytes). Only the end of the interrupt, system call 88 (`0x92c8`, then `0x8098`), clears it. Connecting
+  (`0x82ec`) and disconnecting (`0x81b0`) do not.
+- The end calls `0x7e94`, which gives the new mask to the hypervisor. On the other hardware thread it returns without that,
+  and the interrupt stays off until something else ends an interrupt on hardware thread 0.
+
+**Measured:** in some runs SPU 0 waited for ever with its status set (`0x12`) and its mask open (`7`). The line was dead for the
+whole run. The bit of number 21 was set then, and it was still set after the program had ended and the number was free.
+
+The reason was the end of the run before. A handler at work during the shutdown made a call of the emulator, and the port blocks
+all of these from that moment on. So its interrupt never ended, and the next run got the dead number. Now the port closes the
+masks and waits for the handlers first. After a crash only a restart of the console clears the bit. So before it connects a line,
+the port looks at the bit of the next free number (numbers given out: `+224`) and gives a dead one to an error line, which never
+raises an interrupt in a good run.
+
+**Assumed:** a line that stopped in the middle of a game had the other reason, an end on hardware thread 1. So an interrupt
+thread of the port does not wait: no blocking lock, no write to a file. `mfspr 136` tells a program where it runs (leading
+zeros: 0 or 1).
+
+### Memory cards
+**Read:**
+- The settings record `0xb46100` holds the path of the card file: slot 1 at `+0x22e0`, slot 2 at `+0x23e0`. The path has to start with
+  `/savedata/vmc/`, otherwise changes stay in memory.
+- The image is `0x840000` bytes, 16384 pages of 528 bytes with their check bytes (`.VM2`), at `0xb5c510 + slot * 0x840140`. It goes
+  back to the file one second after the last change (`0x128ccc`).
+- `0x137af8` opens the console's encryption device (bus 4, device 0) for encrypted cards. Each change of a card also marks the changed
+  blocks in the buffer of that device (`0x137534`), even for a raw card. GameOS keeps the device for itself, so the port provides
+  the buffer. Without it the first erase command faults at `0x13757c`.
+
+The port makes one card for each game, `/dev_hdd0/savedata/vmc/<name of the image>.VM2`. A new one is erased (all `0xff`), and the
+game offers to format it.
+
 ### Gamepads and the menus
 - The emulator's menu reads the same records as the game. A byte at `0x1a` of a record opens it. The original sets it from the
   PS button.
@@ -291,4 +326,4 @@ The main CPU writes the address (`0xd0`) and the length (`0xe0`) of the decoder'
 
 ### Known faults
 Small gaps in the sound, more during videos. Videos run at about half to three quarters of their speed while the decoder and
-the sound program share one SPU. The game finds no memory card.
+the sound program share one SPU.

@@ -78,6 +78,12 @@ int thread_object(u32 thread, u64 *to);                      /* kernel.c, 1536 b
 struct trap_note { u32 lr, r11, count; s32 inside; };        /* last trap of the other thread, of the main CPU's */
 extern struct trap_note last_trap[2];
 void sample_cpu(void);
+void note_status(u32 status);
+void handle_lost_interrupts(void);
+int next_line_is_dead(void);
+void note_message(u32 message);
+void finish_interrupts(void);
+void interrupt_mask(u32 spu, u32 class, u64 mask);
 extern u32 requests;                                        /* of the I/O program, sched.c */
 void log_drive(void);
 void stop_fault_reports(void);
@@ -104,5 +110,7 @@ extern volatile u32 quit_wanted;                            /* pads.c */
 void vector_mode(int like_ps2);                            /* kernel.c, console only */
 void patch_load(void);                                     /* patch.c */
 void patch_game(void);
+void cards_setup(const char *disc);
+void cards_save(void);
 void log_disc(int all);                                     /* files.c, test help */
 #endif

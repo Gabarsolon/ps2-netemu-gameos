@@ -26,7 +26,7 @@ extern void emu_leave(u64 sp) __attribute__((noreturn));
 /* --- contexts: who is executing. Known by the stack, because the emulator changes every register. --- */
 #define STACK 0x10000
 #define CPU_STACK 0x40000
-enum { TASKS = 8, HANDLERS = 16, FAULT_HANDLER = HANDLERS - 1, TASK_TIMER = HANDLERS - 2 };
+enum { TASKS = 8, HANDLERS = 16, FAULT_HANDLER = HANDLERS - 1, TASK_TIMER = HANDLERS - 2, LOST = HANDLERS - 3 };
 struct context {
     int ee;                     /* interrupts on */
     int depth;                  /* inside an interrupt handler */
@@ -288,17 +288,15 @@ void kernel(struct frame *f, u32 number)
 }
 
 /* --- interrupts --- */
-static void run_handler(u32 n, int lock, u32 plug)
+static void run_handler(u32 n, u32 plug)
 {
     u64 args[9] = {plug};
     struct context *c = &in_handler[n];
-    sysMutexLock(interrupts_off[lock], 0);
     c->depth = 1;
     c->ee = 0;
     args[8] = PTR(&c->leave_sp);
     emu_call(interrupt[plug].code, args);
     c->depth = 0;
-    sysMutexUnlock(interrupts_off[lock]);
 }
 
 /* Runs the emulator's handler on a stack that context_of knows. */
@@ -312,7 +310,7 @@ __attribute__((used, noinline)) void on_handler_stack(void)
     int thread;
     u32 n = (u32)((PTR(__builtin_frame_address(0)) - PTR(handler_stack)) / STACK);
     (void)thread;
-    run_handler(n, 0, starts[n].plug);
+    run_handler(n, starts[n].plug);
     u64 unused;
     task_switch(&unused, native_sp[n]);
 }
@@ -328,12 +326,14 @@ static u64 new_stack(u8 *stack, u32 size, void (*code)(void))
 }
 
 #define REQUESTS 100
-static struct request { u32 op, address, value, pc, at; } request[REQUESTS];
+static struct request { u32 op, address, value, pc, at, status, left, message; } request[REQUESTS];
 u32 requests;
+/* What the handler read as the reason of the interrupt. */
+void note_status(u32 status) { request[(requests - 1) % REQUESTS].status = status; }
+void note_message(u32 message) { request[(requests - 1) % REQUESTS].message = message; }
 
-static void interrupt_entry(void *arg)
+static void handle(u32 stack, u32 n)
 {
-    u32 n = (u32)PTR(arg);
     u32 plug = starts[n].plug;
     u32 at = SPU_LS(plug - 1);
     int tell = plug - 1 < RAW_SPUS && running[n] < (plug == 1 ? 10 : 300);      /* test help: what the SPU program asks for */
@@ -344,38 +344,153 @@ static void interrupt_entry(void *arg)
     if (!(plug - 1)) {                                      /* test help: the last ones, for the end of the run */
         struct request *q = &request[requests++ % REQUESTS];
         q->op = U32(at + 0x2C090);
-        q->at = (u32)(now() >> 16);                     /* units of 0.82 ms */
+        q->at = (u32)now();
+        q->status = 0x99;
+        q->message = 0;
         q->address = U32(at + 0x2C094);
         q->value = U32(at + 0x2C098);
         q->pc = U32(at + 0x2C09C);
     }
     running[n]++;
-    task_switch(&native_sp[n], new_stack(handler_stack[n], STACK, on_handler_stack));
+    starts[stack].plug = plug;
+    task_switch(&native_sp[stack], new_stack(handler_stack[stack], STACK, on_handler_stack));
+    if (!(plug - 1))
+        request[(requests - 1) % REQUESTS].left = (u32)now();
+}
+
+/* An interrupt is off from its start until sysInterruptThreadEOI. GameOS keeps that mark for the number of the line, not for the
+ * process: a handler that never gets to its end leaves the line dead for every later process too, until the console restarts
+ * (kernel 4.93: bits at 288 of the record of a hardware thread, connecting in 0x82ec does not clear them). So clean_up() waits for
+ * finish_interrupts(). The end also gives the new mask to the hypervisor only on hardware thread 0 (0x7e94), so an interrupt
+ * thread does not wait for anything: when the emulator has its interrupts off for longer than a moment, a normal thread does
+ * the work. */
+static u32 hardware_thread(void) { u32 ctrl; __asm__ volatile("mfspr %0,136" : "=r"(ctrl)); return __builtin_clz(ctrl); }
+static volatile u32 late[HANDLERS], lates, moved, in_service;
+static sys_sem_t late_work;
+
+static void interrupt_entry(void *arg)
+{
+    u32 n = (u32)PTR(arg);
+    s32 busy;
+    __sync_fetch_and_add(&in_service, 1);
+    for (u32 tries = 0; (busy = sysMutexTryLock(interrupts_off[0])) && tries < 20; tries++)
+        for (volatile u32 i = 0; i < 20; i++)
+            ;
+    if (busy) {
+        late[n] = 1;
+        lates++;
+        sysSemPost(late_work, 1);
+    } else {
+        handle(n, n);
+        sysMutexUnlock(interrupts_off[0]);
+    }
+    moved += hardware_thread() != 0;
+    __sync_fetch_and_sub(&in_service, 1);
     sysInterruptThreadEOI();
+}
+
+/* For the end of the process, with all masks closed: waits until no interrupt thread is at work. */
+void finish_interrupts(void)
+{
+    u32 quiet = 0, ms = 0;
+    for (; quiet < 10 && ms < 500; ms++) {
+        sleep_us(1000);
+        quiet = in_service ? 0 : quiet + 1;
+    }
+    LOG("interrupts end after %u ms, %u still at work\n", (unsigned)ms, (unsigned)in_service);
+}
+
+static void late_thread(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        sysSemWait(late_work, 0);
+        for (u32 n = 1; n < handlers; n++)
+            if (__sync_lock_test_and_set(&late[n], 0)) {
+                sysMutexLock(interrupts_off[0], 0);
+                handle(LOST, n);
+                sysMutexUnlock(interrupts_off[0]);
+            }
+    }
 }
 
 static s32 create_tag(u32 spu, u32 class, sys_interrupt_tag_t *tag) { lv2syscall4(150, spu, class, 0, PTR(tag)); return (s32)p1; }
 
 static sys_ppu_thread_t handler_thread[HANDLERS], tasks_id;
-static void connect_interrupts(void)
+/* All masks stay closed until every line is connected. */
+static u64 mask_wanted[RAW_SPUS][3];
+static int connected;
+void interrupt_mask(u32 spu, u32 class, u64 mask)
+{
+    if (spu < RAW_SPUS && class < 3)
+        mask_wanted[spu][class] = mask;
+    if (connected) {
+        lv2syscall3(151, spu, class, mask);
+    }
+}
+
+static void connect_line(u32 spu, u32 class)
 {
     static char name[] = "SPU interrupt";
-    for (u32 spu = 0; spu < RAW_SPUS; spu++)
-        for (u32 class = 0; class <= 2; class += 2) {
-            u32 plug = class ? spu + 1 : spu + 0x48, n = handlers++;
-            sys_ppu_thread_t thread;
-            sys_interrupt_tag_t tag;
-            sys_interrupt_thread_handle_t handle;
-            s32 a, b, c;
-            starts[n].number = n;
-            starts[n].plug = plug;
-            a = create_tag(spu, class, &tag);
-            b = sysThreadCreate(&thread, interrupt_entry, (void *)(uintptr_t)n, 100, 0x4000, THREAD_INTERRUPT, name);
-            c = sysInterruptThreadEstablish(&handle, tag, thread, n);
-            handler_thread[n] = thread;
-            if (a || b || c)
-                LOG("interrupt %x: %x %x %x\n", (unsigned)plug, (unsigned)a, (unsigned)b, (unsigned)c);
+    u32 plug = class ? spu + 1 : spu + 0x48, n = handlers++;
+    sys_ppu_thread_t thread;
+    sys_interrupt_tag_t tag;
+    sys_interrupt_thread_handle_t handle;
+    s32 a, b, c;
+    starts[n].number = n;
+    starts[n].plug = plug;
+    a = create_tag(spu, class, &tag);
+    b = sysThreadCreate(&thread, interrupt_entry, (void *)(uintptr_t)n, 100, 0x4000, THREAD_INTERRUPT, name);
+    while (hardware_thread())                               /* see interrupt_entry */
+        sleep_us(30);
+    c = sysInterruptThreadEstablish(&handle, tag, thread, n);
+    handler_thread[n] = thread;
+    if (a || b || c || hardware_thread())
+        LOG("interrupt %x: %x %x %x on %u\n", (unsigned)plug, (unsigned)a, (unsigned)b, (unsigned)c, (unsigned)hardware_thread());
+}
+
+/* A dead number goes to an error line: these never raise an interrupt in a good run. */
+static void connect_interrupts(void)
+{
+    u32 errors = 0;
+    for (u32 spu = 0; spu < RAW_SPUS; spu++) {
+        for (; errors < RAW_SPUS && next_line_is_dead(); errors++) {
+            LOG("interrupt line: dead number\n");
+            connect_line(errors, 0);
         }
+        connect_line(spu, 2);
+    }
+    for (; errors < RAW_SPUS; errors++)
+        connect_line(errors, 0);
+    connected = 1;
+    for (u32 spu = 0; spu < RAW_SPUS; spu++)
+        for (u32 class = 0; class < 3; class++)
+            interrupt_mask(spu, class, mask_wanted[spu][class]);
+}
+
+/* Raw SPU, class 2: 152 reads the mask, 154 the status. */
+static u64 interrupt_state(u32 call, u32 spu) { u64 value = 0; lv2syscall3(call, spu, 2, PTR(&value)); return value; }
+
+/* The SPU may have stopped before its interrupt was connected, and a line may still get lost (see interrupt_entry). The status
+ * stays set then, and the SPU waits. Called every 2 ms. */
+void handle_lost_interrupts(void)
+{
+    static u32 seen[HANDLERS], waits[HANDLERS], lost;
+    for (u32 n = 1; n < handlers; n++) {
+        u32 spu = starts[n].plug - 1;
+        if (spu >= RAW_SPUS)
+            continue;
+        if (running[n] != seen[n] || late[n] || in_handler[n].depth || !(interrupt_state(154, spu) & interrupt_state(152, spu))) {
+            seen[n] = running[n];
+            waits[n] = 0;
+        } else if (++waits[n] == 2) {
+            waits[n] = 0;
+            if (lost++ < 50)
+                LOG("lost interrupt of SPU %u, its number %u, %u late, %u moved\n", (unsigned)spu, (unsigned)running[n], (unsigned)lates, (unsigned)moved);
+            late[n] = 1;
+            sysSemPost(late_work, 1);
+        }
+    }
 }
 
 /* --- the timers --- */
@@ -491,9 +606,12 @@ void log_drive(void)
     log_disc(1);
     LOG("quit flag %x\n", (unsigned)*(volatile uint8_t *)(uintptr_t)0x934161);
     u32 end = requests;                                     /* it keeps counting */
+    u64 status = interrupt_state(154, 0), mask = interrupt_state(152, 0);
+    LOG("SPU 0 now: status %x, interrupt status %llx, mask %llx\n", (unsigned)U32(SPU_LS(0) + 0x44024), (unsigned long long)status, (unsigned long long)mask);
     for (u32 i = end > REQUESTS ? end - REQUESTS : 0; i < end; i++) {
         struct request *q = &request[i % REQUESTS];
-        LOG("  request %u (%u ms): %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)((q->at - request[end > REQUESTS ? end % REQUESTS : 0].at) * 821 / 1000), (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
+        LOG("  request %u (%u to %u us): %x %08x %08x pc %08x, status %x, message %x\n", (unsigned)i, (unsigned)((q->at - request[end % REQUESTS].at) / 80),
+            (unsigned)((q->left - request[end % REQUESTS].at) / 80), (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc, (unsigned)q->status, (unsigned)q->message);
     }
     for (u32 at = 0xb53a00; at < 0xb53a00 + 0x100; at += 32)
         LOG("  drive registers: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
@@ -554,7 +672,7 @@ void sample_cpu(void)
     save("/dev_hdd0/tmp/port_ram.bin", EE_BASE, 0x800000);
     save("/dev_hdd0/tmp/port_ram2.bin", EE_BASE + 0x1F80000, 0x80000);
     save("/dev_hdd0/tmp/port_iop.bin", IOP_BASE, 0x200000);
-    save("/dev_hdd0/tmp/port_timer.bin", PTR(handler_stack), STACK);
+    save("/dev_hdd0/tmp/port_timer.bin", PTR(handler_stack), HANDLERS * STACK);
     LOG("timer stack at %x\n", (unsigned)PTR(handler_stack));
     s32 gone = unmap(EE_BASE);
     sampling = 1;
@@ -800,6 +918,7 @@ static void watch(void *arg)
             (unsigned)U32(0x2458208 + 228), (unsigned)U32(0x2458208 + 224), (unsigned)U32(0x2458208 + 220), (unsigned)U32(SPU_LS(0) + 0x2AFD0),
             (unsigned)U32(SPU_LS(0) + 0x2AFD4), (unsigned)U32(SPU_LS(0) + 0x2AFD8), (unsigned)U32(SPU_LS(0) + 0x2AFDC),
             (unsigned)U32(SPU_LS(0) + 0x2B170), (unsigned)U32(SPU_LS(0) + 0x2B174));
+        LOG("[interrupts: %u late, %u moved]\n", (unsigned)lates, (unsigned)moved);
         LOG("[now: task %s, pending %x%08x, timer %u, interrupts", current ? current->name : "none", (unsigned)(pending >> 32),
             (unsigned)pending, (unsigned)running[0]);
         for (u32 i = 1; i < handlers; i++)
@@ -847,6 +966,9 @@ void run_emulator(void)
     for (u32 i = 0; i < TASKS; i++)
         task[i].sp = new_stack(task_stack[i], STACK, task_body);
     handlers = 1;
+    if (sysSemCreate(&late_work, &sem, 0, 0x7FFFFFFF))
+        leave("no second semaphore");
+    sysThreadCreate(&thread, late_thread, NULL, 99, 0x4000, 0, (char *)"late interrupts");
     connect_interrupts();
     report_faults();
 #ifdef TRAP_AT                                              /* test help for RPCS3: who comes here, and with what registers */

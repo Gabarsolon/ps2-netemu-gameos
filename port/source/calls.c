@@ -49,9 +49,14 @@ static void hypervisor(struct frame *f, u32 number)
     case 207: return;                                       /* give the SPU to this partition: done by 160 */
     case 78: f->r[4] = 0x100 + a * 4 + b; return;           /* outlet: SPU and class, only used by call 28 */
     case 28: return;                                        /* outlet to plug: see set_handler */
-    case 61: raw_spu(151, a, b, c); return;
+    case 61: interrupt_mask((u32)a, (u32)b, c); return;
     case 66: raw_spu(153, a, b, c); return;
-    case 67: raw_spu(154, a, b, PTR(&stat)); f->r[4] = stat; return;
+    case 67:
+        raw_spu(154, a, b, PTR(&stat));
+        f->r[4] = stat;
+        if (!a && b == 2)
+            note_status((u32)stat);                         /* test help */
+        return;
     case 164: return;                                       /* set a parameter of a virtual serial port */
     case 165: f->r[4] = 1; return;                          /* read one: the size that raises an interrupt */
     case 166: f->r[4] = 0; return;                          /* interrupt of the virtual serial ports: never comes */
@@ -211,6 +216,7 @@ static void replaced(struct frame *f, u32 number)
         if (e)
             LOG("interrupt mailbox of %x: %x\n", (unsigned)r[29], (unsigned)e);
         static u32 messages;
+        note_message(message);                              /* test help */
         if (messages++ < 60)
             LOG("    message %x from %x, rest %llx\n", (unsigned)message, (unsigned)r[29], (unsigned long long)r[4]);
         r[0] = message;

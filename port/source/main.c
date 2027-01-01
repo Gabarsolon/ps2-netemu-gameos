@@ -38,6 +38,12 @@ void sleep_us(u32 us) { lv2syscall1(141, us); }
 /* Test help: wait this long after every line, so that the line can be read over FTP before a freeze. */
 static u32 log_pause, pause_wanted;
 
+/* Once the emulator runs, lines go to memory and log_thread writes them: an interrupt thread must not wait (see
+ * interrupt_entry), and a write to the disk takes milliseconds. Before that they are written at once, for a crash. */
+enum { LOG_SIZE = 0x20000 };
+static char log_text[LOG_SIZE];
+static volatile u32 log_end, log_written, log_later;
+
 void LOG(const char *format, ...)
 {
     char line[256];
@@ -46,10 +52,63 @@ void LOG(const char *format, ...)
     va_start(list, format);
     int n = vsnprintf(line, sizeof line, format, list);
     va_end(list);
-    sysLv2FsWrite(out, line, n < (int)sizeof line ? n : (int)sizeof line - 1, &written);
+    if (n >= (int)sizeof line)
+        n = sizeof line - 1;
+    if (log_later && !log_pause) {
+        u32 at = __sync_fetch_and_add(&log_end, (u32)n);
+        for (int i = 0; i < n; i++)
+            log_text[(at + i) % LOG_SIZE] = line[i];
+        return;
+    }
+    sysLv2FsWrite(out, line, n, &written);
     sysLv2FsFsync(out);
     if (log_pause)
         sleep_us(log_pause);
+}
+
+static void log_write(u32 end)
+{
+    u64 written;
+    while (log_written != end) {
+        u32 at = log_written % LOG_SIZE, n = end - log_written;
+        if (n > LOG_SIZE - at)
+            n = LOG_SIZE - at;
+        sysLv2FsWrite(out, log_text + at, n, &written);
+        log_written += n;
+    }
+    sysLv2FsFsync(out);
+}
+
+/* Writes what was there one round earlier, so that every line in it is complete. */
+static void log_thread(void *unused)
+{
+    (void)unused;
+    u32 end = log_end;
+    while (log_later) {
+        sleep_us(100000);
+        u32 next = log_end;
+        if (log_written != end)
+            log_write(end);
+        end = next;
+    }
+    sysThreadExit(0);
+}
+
+static void log_to_memory(void)
+{
+    sys_ppu_thread_t thread;
+    log_later = 1;
+    sysThreadCreate(&thread, log_thread, NULL, 1500, 0x4000, 0, (char *)"log");
+}
+
+/* From here on lines are written at once again. */
+static void log_to_file(void)
+{
+    if (!log_later)
+        return;
+    log_later = 0;
+    sleep_us(150000);                                       /* log_thread ends */
+    log_write(log_end);
 }
 
 /* Test help: stops every raw SPU, says where it was, and writes its local store to /dev_hdd0/tmp/port_spu<n>.bin. */
@@ -122,10 +181,12 @@ static volatile u32 again, quick, set_up_done;
 
 static void clean_up(void)
 {
+    log_to_file();
     for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
         for (u32 class = 0; class <= 2; class++) {
             lv2syscall3(151, n, class, 0);                                  /* interrupt mask: none */
         }
+    finish_interrupts();                                                    /* before shutting_down, which blocks handlers */
     if (!quick) {
         sound_state();
         display_save();
@@ -140,6 +201,7 @@ static void clean_up(void)
     sleep_us(20000);
     for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
         LOG("SPU %u stopped: %x\n", (unsigned)n, (unsigned)U32(SPU_LS(n) + 0x44024));
+    cards_save();
     stop_fault_reports();
     LOG("graphics: %x\n", (unsigned)graphics_close());
     for (u32 n = 0; n < spus; n++) {
@@ -448,7 +510,10 @@ static void set_up_2(void)
     pads_start();
     STEP(0x133C80, 0, 0, 0, 0);
     STEP(0x12BE04, 0, 0, 0, 0);
+    /* It opens the console's encryption device for encrypted memory cards, which GameOS keeps for itself. A card command also
+     * marks what it changes in the buffer of that device, for raw cards too. */
     STEP(0x137AF8, 0, 0, 0, 0);
+    U64(0x245D000 + 0x20) = memory(0x20000);
     STEP(0x1D768, 0, 0, 0, 0);
     STEP(0x200E4, 0, 0, 0, 0);
     STEP(0x122B68, 0, 0, 0, 0);
@@ -569,6 +634,8 @@ int main(void)
     set_up_2();
     stage(4);
     set_up_done = 1;
+    log_to_memory();
+    cards_setup(disc_image);
     run_emulator();
     leave("end of what exists");
 }

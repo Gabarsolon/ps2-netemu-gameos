@@ -10,6 +10,7 @@
 #define FLAGS_NEW 0x549B053E7C7C1B78ULL     /* rlwinm r27,r4,0,20,31: lets the flag for 64 KiB pages through */
 #define RAW_TABLE (KERNEL + 0x349010)
 
+#define LINE_RECORDS (KERNEL + 0x34FBB0 - 32376)  /* -> the records of the two hardware threads */
 static u64 peek(u64 a) { lv2syscall1(6, a); return p1; }
 static void poke(u64 a, u64 v) { lv2syscall2(7, a, v); }
 
@@ -75,4 +76,20 @@ void vector_mode(int like_ps2)
 {
     lv2syscall8(10, like_ps2 != 0, 0, 0, 0, 0, 0, 0, 97);
     LOG("vector mode %d: %llx\n", like_ps2, (unsigned long long)p1);
+}
+
+/* True when the next interrupt line gets a dead number: the lowest free one, still marked as in service since a program that ended
+ * inside its handler (see interrupt_entry in sched.c). Reads the record of hardware thread 0: numbers given out at 224, in
+ * service at 288, 256 bits each. */
+int next_line_is_dead(void)
+{
+    u64 record = peek(LINE_RECORDS);
+    if (record >> 32 != KERNEL >> 32)
+        return 0;
+    for (u32 i = 0; i < 4; i++) {
+        u64 free = ~peek(record + 224 + 8 * i);
+        if (free)
+            return (peek(record + 288 + 8 * i) >> (63 - __builtin_clzll(free))) & 1;
+    }
+    return 0;
 }
