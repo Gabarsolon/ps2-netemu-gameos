@@ -376,6 +376,7 @@ static void cpu_thread(void *arg)
     sysThreadExit(0);
 }
 
+volatile u32 fake_control[0x1000 / 4] __attribute__((aligned(4096)));
 /* Stands in for the graphics back end, which has no SPU yet: accepts every command block without drawing anything. */
 static void back_end_stand_in(void *arg)
 {
@@ -387,6 +388,7 @@ static void back_end_stand_in(void *arg)
                 LOG("  back end gets %x %x\n", (unsigned)U32(SPU_SHADOW + 0x200), (unsigned)U32(SPU_SHADOW + 0x204));
             U32(SPU_SHADOW + 0x200) = 0xFFFFFFFFu;
         }
+        fake_control[0x44 / 4] = fake_control[0x40 / 4];    /* the graphics chip is always done */
         lv2syscall1(141, 100);
     }
 }
@@ -401,8 +403,6 @@ static void trap_everything(void)
 }
 #endif
 
-static void pause_us(u32 us) { lv2syscall1(141, us); }
-
 /* Says what runs, for the log. */
 static void watch(void *arg)
 {
@@ -416,10 +416,6 @@ static void watch(void *arg)
         for (u32 i = 0; i < 5; i++)
             LOG(" | %s waits %x%08x has %x%08x", task[i].name, (unsigned)(task[i].wait >> 32), (unsigned)task[i].wait,
                 (unsigned)(task[i].arrived >> 32), (unsigned)task[i].arrived);
-        if (n == 3)                                         /* only a stopped SPU tells where it is */
-            for (u32 i = 0; i < RAW_SPUS; i++)
-                U32(0xE004401C + i * 0x100000) = 0;
-        pause_us(1000);
         for (u32 i = 0; i < RAW_SPUS; i++)                  /* status and next instruction of every SPU */
             LOG(" | SPU %u %x at %x", (unsigned)i, (unsigned)U32(0xE0044024 + i * 0x100000), (unsigned)U32(0xE0044034 + i * 0x100000));
         LOG("]\n");

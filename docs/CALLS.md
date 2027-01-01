@@ -161,3 +161,35 @@ Still open:
 ## Video memory
 
 The emulator allocates `0xf800000` bytes. `ps1_netemu` asks for up to `0xf900000` as a process (`0x12030`), so this should fit.
+
+## State of the port program (2027-01-01, RPCS3 only)
+
+`port/` holds the start function and the GameOS side of all calls. `tools/kcalls.py` redirects the calls, `tools/merge.py`
+joins both programs. The whole set-up passes, five SPU programs run, and the emulator's menu task sends its first graphics
+commands. The main CPU thread waits for the launch settings, so no PS2 code has run yet.
+
+- **Tasks** (`sched.c`): SYS, VRC, MECHA, HDD and UI. USB and Bluetooth stay with GameOS. Event waits and sends work.
+  Interrupts and the timer are written, but none has fired yet.
+- **Files** (`files.c`): the emulator's own file layer answers through GameOS. The disc image is a plain file.
+- **Left out:** the video decoder (`0x1fc38`), so PS2 videos cannot work yet.
+- **Test help, to be removed:** `back_end_stand_in` accepts graphics blocks without drawing, and `fake_control` stands in
+  for the graphics registers that `spu_fe` uses.
+
+### What blocks graphics
+
+1. The back end needs a sixth SPU that other SPUs and the main CPU can reach.
+2. The graphics chip has to read and write the local stores of the two graphics SPUs: `spu_fe` keeps its command queue
+   there. GameOS call 672 only accepts main memory.
+
+Two ways:
+
+| | Kernel | SPU programs |
+|---|---|---|
+| Sixth SPU | change one comparison of call 169 | run the back end as an SPU thread and copy its inbox |
+| Local stores for the graphics chip | hypervisor call 221, as the emulator does itself | copy queue and buffers to main memory |
+| Cost | needs custom firmware, temporary until a restart | much more patching, extra copies |
+| Test in RPCS3 | no | yes |
+
+The comparison (4.93 CEX): `0x800000000004ae78` holds `409d0020` (`ble`), which refuses 6 raw out of 6. `419c0020` (`blt`)
+would accept it. From reading the code only: `0x38328` then hands all 6 normal SPUs out as raw ones, and the table of raw
+SPUs at `+0x21d8` has room for 8. Not tried.
