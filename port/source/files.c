@@ -55,9 +55,23 @@ static s64 file_open(const char *path)
     return n;
 }
 
+/* Test help: how the disc is read. */
+static u64 ticks(void) { u64 t; __asm__ volatile("mftb %0" : "=r"(t)); return t; }
+enum { READS = 48 };
+static struct { u32 ms, sector, size, took; } disc_read[READS];
+static u32 disc_reads, disc_bytes, disc_us;
+void log_disc(int all)
+{
+    LOG("    [disc: %u reads, %u KiB, %u ms, last at sector %x]\n", (unsigned)disc_reads, (unsigned)(disc_bytes >> 10), (unsigned)(disc_us / 1000),
+        (unsigned)disc_read[(disc_reads - 1) % READS].sector);
+    for (u32 i = disc_reads > READS ? disc_reads - READS : 0; all && i < disc_reads; i++)
+        LOG("  disc read %u at %u ms: sector %x, %x bytes, %u us\n", (unsigned)i, (unsigned)disc_read[i % READS].ms, (unsigned)disc_read[i % READS].sector,
+            (unsigned)disc_read[i % READS].size, (unsigned)disc_read[i % READS].took);
+}
+
 static s64 file_transfer(u64 n, u64 offset, void *at, s32 size, int write)
 {
-    u64 done = 0;
+    u64 done = 0, start = ticks();
     s32 r;
     if (n >= FILES || !file[n].open || file[n].directory)
         return -3;
@@ -74,6 +88,15 @@ static s64 file_transfer(u64 n, u64 offset, void *at, s32 size, int write)
     done = 0;
     if (!r)
         r = write ? sysLv2FsWrite(file[n].fd, at, size, &done) : sysLv2FsRead(file[n].fd, at, size, &done);
+    if (file[n].footer) {
+        u32 i = disc_reads++ % READS, us = (u32)((ticks() - start) * 10 / 798);
+        disc_read[i].ms = (u32)(start / 79800);
+        disc_read[i].sector = (u32)(offset / 2048);
+        disc_read[i].size = size;
+        disc_read[i].took = us;
+        disc_us += us;
+        disc_bytes += size;
+    }
     if (r)
         LOG("    file %u, %x bytes at %x%08x: %x\n", (unsigned)n, (unsigned)size, (unsigned)(offset >> 32), (unsigned)offset,
             (unsigned)r);

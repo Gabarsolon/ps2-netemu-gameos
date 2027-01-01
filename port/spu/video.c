@@ -1,13 +1,16 @@
 /* In the video decoder (spu_ipu), see tools/spuglue.py. Addresses below 0x40000 are in its local store.
  *
  * The main CPU writes a command at 0x10 or a control value at 0x40 (a double word whose second half is 0), or values at 0xb0
- * to 0x130 followed by a signal. The decoder answers in the other places and counts what it has done at 0x70. */
+ * to 0x130 followed by a signal. The decoder answers in the other places and counts what it has done at 0x70.
+ * Two places go both ways: where the decoder's output goes (0xd0) and how much is left to send (0xe0). The main CPU writes them
+ * without a signal (its 0x29898 and 0x298f8), while the decoder has nothing to do, and then starts the output with signal 0x90. */
 #define SHADOW 0x7F100000u
 #include "common.h"
 
 #define HERE(a) ((volatile unsigned *)(a))
 #define QUAD(a) (*(volatile vector unsigned *)(unsigned)(a))
-enum { COMMAND = 0x10, CONTROL = 0x40, DONE = 0x70, TICKS = 80, SLICE = 3000 * TICKS, IDLE = 200 * TICKS };
+enum { COMMAND = 0x10, CONTROL = 0x40, DONE = 0x70, TICKS = 80, SLICE = 3000 * TICKS, IDLE = 200 * TICKS,
+       OUT_ADDRESS = 0xD0, OUT_SIZE = 0xE0, OUT_START = 0x90 };
 
 extern volatile unsigned result[4];
 static const unsigned short answers[] = {0, 0x20, 0x30, 0x50, 0x60, 0x80, 0x90, 0xA0, 0xD0, 0xE0, 0xF0, 0x140, 0x150, 0x160, 0x170,
@@ -84,6 +87,9 @@ void poll(void)
         wait_for(1u << TAG);
         for (int i = 0; i < VALUES; i++)
             QUAD(values[i]) = *(volatile vector unsigned *)&block[(values[i] - 0x80) / 4];
+        if ((new & 0x1F0) == OUT_START)
+            for (unsigned at = OUT_ADDRESS; at <= OUT_SIZE; at += 16)
+                QUAD(at) = *(volatile vector unsigned *)&block[(at - 0x80) / 4];
     }
     unsigned now = spu_readch(SPU_RdDec);
     if (!(counts[4]++ & 0xFFF)) {

@@ -109,6 +109,7 @@ static void tell(u32 flips, u32 blanks)
         (unsigned long long)U64(0x305F2A8 + 0x10070), (unsigned long long)U64(0x305F2A8 + 0x100B0),
         (unsigned)U32(0x305F2A8 + 0x10058), (unsigned)requests);
     /* the PS2's picture at 0, the finished one that the sound and picture program makes, the TV's first one, and the request */
+    log_disc(0);
     LOG("    [output: %08x, label %x]\n", (unsigned)U32(HEAD(1) + 8), (unsigned)U32(0xA0000030));
     LOG("    [pixels: PS2 %x %x, finished %x %x %x, TV %x %x, request %x mode %x size %x %x]\n", (unsigned)U32(0xB4000000), (unsigned)U32(0xB4080000),
         (unsigned)U32(0xB5000000 + 100 * 0x1400 + 800), (unsigned)U32(0xB5000000 + 288 * 0x1400 + 800), (unsigned)U32(0xB5000000 + 289 * 0x1400 + 800),

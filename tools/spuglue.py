@@ -81,7 +81,8 @@ def build(gcc, name, base, room, places):
                   '/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame) }', '}']
         open(path('glue.ld'), 'w').write('\n'.join(script))
         backs = ['-Wl,--defsym=back_%x=%#x' % (a, a + 4) for a in places]
-        subprocess.check_call([gcc, '-O2', '-Wall', '-nostdlib', '-nostartfiles', '-I', SOURCE, '-Wl,-T,' + path('glue.ld'),
+        # min-pagesize: the local store starts at 0, and GCC would throw away what we do with its first 4 KiB
+        subprocess.check_call([gcc, '-O2', '-Wall', '--param=min-pagesize=0', '-fno-delete-null-pointer-checks', '-nostdlib', '-nostartfiles', '-I', SOURCE, '-Wl,-T,' + path('glue.ld'),
                                '-Wl,--no-check-sections', '-Wl,--build-id=none', '-Wl,-e,0', *backs, '-o', path('glue.elf'), path('places.S'),
                                os.path.join(SOURCE, name + '.c')])
         d = open(path('glue.elf'), 'rb').read()

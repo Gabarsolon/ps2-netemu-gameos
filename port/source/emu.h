@@ -98,4 +98,5 @@ void display_mode_changed(void);
 void display_prepare(u32 room);                             /* 1 MiB that nothing uses yet */
 u32 display_flip(u32 to, u32 offset);
 void display_save(void);
+void log_disc(int all);                                     /* files.c, test help */
 #endif

@@ -488,6 +488,7 @@ static void save(const char *name, u32 from, u32 size)
 /* Test help: the last requests of the I/O program, and the disc drive. */
 void log_drive(void)
 {
+    log_disc(1);
     LOG("quit flag %x\n", (unsigned)*(volatile uint8_t *)(uintptr_t)0x934161);
     u32 end = requests;                                     /* it keeps counting */
     for (u32 i = end > REQUESTS ? end - REQUESTS : 0; i < end; i++) {
@@ -549,7 +550,7 @@ void sample_cpu(void)
     save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);
     save("/dev_hdd0/tmp/port_state.bin", 0x748000, 0x10000);
     save("/dev_hdd0/tmp/port_stack.bin", 0x800000, 0x10000);
-    save("/dev_hdd0/tmp/port_ram.bin", EE_BASE, 0x280000);
+    save("/dev_hdd0/tmp/port_ram.bin", EE_BASE, 0x800000);
     save("/dev_hdd0/tmp/port_ram2.bin", EE_BASE + 0x1F80000, 0x80000);
     save("/dev_hdd0/tmp/port_iop.bin", IOP_BASE, 0x200000);
     save("/dev_hdd0/tmp/port_timer.bin", PTR(handler_stack), STACK);
