@@ -10,6 +10,7 @@
 #include <sys/thread.h>
 #include <sys/interrupt.h>
 #include <ppu-asm.h>
+#include <sys/file.h>
 #include "emu.h"
 
 extern void task_switch(u64 *save_sp, u64 new_sp);
@@ -377,15 +378,75 @@ static void cpu_thread(void *arg)
 }
 
 volatile u32 fake_control[0x1000 / 4] __attribute__((aligned(4096)));
-/* Test help for RPCS3: stands in for the graphics chip, as the front end sees it. */
+#ifndef CONSOLE
+/* Test help for RPCS3, which cannot run commands out of a local store: reads the front end's commands without drawing, and
+ * writes the reports and labels that the SPU programs wait for. */
+static u32 graphics_word(u32 io)
+{
+    if (io - 0xE010000 < 0x30000)
+        return SPU_LS(4) + (io & 0x3FFFF);
+    if (io - 0xE040000 < 0x10000)
+        return SPU_LS(1) + (io & 0xFFFF);
+    return io - 0x4000000 < 0x1700000 ? 0xB4000000 + io - 0x4000000 : 0;
+}
+
 static void graphics_stand_in(void *arg)
 {
+    u32 get = 0, back = 0, told = 0, label = 0, label2 = 0, where = 0xA0300000;
     (void)arg;
     for (;;) {
-        fake_control[0x44 / 4] = fake_control[0x40 / 4];    /* the graphics chip is always done */
+        u32 put = fake_control[0x40 / 4];
+        for (u32 steps = 0; get != put && steps < 100000; steps++) {
+            if (!get)
+                get = 0xE027000;            /* where the queue starts */
+            u32 at = graphics_word(get), w = at ? U32(at) : 0;
+            if (!at) {
+                if (told++ < 8)
+                    LOG("  graphics stand-in: no memory at %x, put %x\n", (unsigned)get, (unsigned)put);
+                get = put;
+            } else if (w == 0x20000) {
+                get = back;
+            } else if ((w & 0xE0000003) == 0x20000000) {
+                get = w & 0x1FFFFFFC;
+            } else if ((w & 3) == 1) {
+                get = w & ~3u;
+            } else if ((w & 3) == 2) {
+                back = get + 4;
+                get = w & ~3u;
+            } else {
+                u32 count = w >> 18 & 0x7FF, method = w & 0x1FFC;
+                for (u32 i = 0; i < count; i++) {
+                    u32 from = graphics_word(get + 4 + i * 4), v = from ? U32(from) : 0, m = w >> 30 & 1 ? method : method + i * 4, to = 0;
+                    if (m == 0x50)
+                        fake_control[0x48 / 4] = v;
+                    else if (m == 0x64)
+                        label = v;
+                    else if (m == 0x1D6C)
+                        label2 = v;
+                    else if (m == 0x1A8)
+                        where = v == 0xBAD68000 ? 0xE000000 : 0;
+                    else if (m == 0x6C || m == 0x1D70 || m == 0x1D74 || m == 0x1800) {
+                        u32 o = m == 0x6C ? label : m == 0x1800 ? v & 0xFFFFFF : label2;
+                        to = where == 0xE000000 ? graphics_word(0xE000000 + o) : 0;
+                        if (told++ < 60)
+                            LOG("  graphics stand-in: %x writes %x at %x (%x)\n", (unsigned)m, (unsigned)v, (unsigned)o, (unsigned)to);
+                        if (to && m == 0x1800) {
+                            U32(to + 8) = 0;
+                            U32(to) = 1;
+                            U32(to + 4) = (u32)now() | 1;
+                            U32(to + 12) = 0;
+                        } else if (to)
+                            U32(to) = m == 0x1D70 ? (v & 0xFF00FF00) | (v & 0xFF) << 16 | (v >> 16 & 0xFF) : v;
+                    }
+                }
+                get += 4 + count * 4;
+            }
+            fake_control[0x44 / 4] = get;
+        }
         lv2syscall1(141, 100);
     }
 }
+#endif
 
 #ifdef TRAP_AFTER
 /* Test help for RPCS3: turns the emulator's code into traps, so that the crash report says where the threads are. */
@@ -411,6 +472,23 @@ static void check_spu_code(void)
                 first = a;
         if (wrong)
             LOG("  SPU %u: %u words of our code overwritten, first at %x\n", (unsigned)n, (unsigned)wrong, (unsigned)first);
+    }
+}
+
+/* Test help: the stacks of the tasks and of the main CPU thread, two times. The return addresses in them show who waits
+ * where; what differs between the two belongs to calls that were made in between. */
+void dump_stacks(void)
+{
+    LOG("stacks: tasks %x, %x each; cpu %x\n", (unsigned)PTR(task_stack), STACK, (unsigned)PTR(cpu_stack));
+    for (u32 n = 0; n < 2; n++) {
+        s32 file;
+        u64 done;
+        if (!sysLv2FsOpen(n ? "/dev_hdd0/tmp/port_stacks2.bin" : "/dev_hdd0/tmp/port_stacks1.bin", SYS_O_WRONLY | SYS_O_CREAT, &file,
+                          0666, NULL, 0)) {
+            sysLv2FsWrite(file, task_stack, 5 * STACK, &done);
+            sysLv2FsWrite(file, cpu_stack, sizeof cpu_stack, &done);
+            sysLv2FsClose(file);
+        }
     }
 }
 
@@ -464,7 +542,9 @@ void run_emulator(void)
     handlers = 1;
     connect_interrupts();
     sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
+#ifndef CONSOLE
     sysThreadCreate(&thread, graphics_stand_in, NULL, 200, 0x4000, 0, (char *)"graphics stand-in");
+#endif
     sysThreadCreate(&thread, timer_thread, NULL, 200, 0x4000, 0, (char *)"timer");
     sysThreadCreate(&thread, cpu_thread, NULL, 1001, 0x4000, 0, (char *)"main CPU");
     U64(0x933F80 + 0x1D8) |= 0x20000000;                    /* launch setting: the image comes from its menu */

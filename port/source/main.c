@@ -56,6 +56,7 @@ void LOG(const char *format, ...)
 void dump_spus(void)
 {
     static u32 part[0x1000];
+    dump_stacks();
     for (u32 n = 0; n < RAW_SPUS; n++) {
         u32 at = SPU_LS(n) + 0x40000, status = U32(at + 0x4024), queue = U32(at + 0x3104), tags = U32(at + 0x322C);
         char name[40];
@@ -309,7 +310,9 @@ static void set_up_2(void)
     /* 0x1cc90, 0x1bfbc and 0x1e584 set the video mode through the display's registers. GameOS has them. */
     graphics_watch();
     STEP(0x20360, 0, 0, 0, 0);
-    /* 0xb9d54 prepares USB and Bluetooth, which stay with GameOS. */
+    /* Memory for USB and Bluetooth. Their tasks do not run, because GameOS has the devices, but other code uses the memory. */
+    U64(0x934958 + 0x20) = U64(0x934958 + 0x28) = memory(0x60000);      /* its pool: address, address for devices */
+    STEP(0xB9D54, 0, 0, 0, 0);
     STEP(0x133C80, 0, 0, 0, 0);
     STEP(0x12BE04, 0, 0, 0, 0);
     STEP(0x137AF8, 0, 0, 0, 0);
