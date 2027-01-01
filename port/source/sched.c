@@ -318,8 +318,17 @@ static u64 new_stack(u8 *stack, u32 size, void (*code)(void))
 static void interrupt_entry(void *arg)
 {
     u32 n = (u32)PTR(arg);
+    u32 plug = starts[n].plug;
+    u32 at = SPU_LS(plug - 1);
+    int tell = plug - 1 < RAW_SPUS && running[n] < 60;      /* test help: what the SPU program asks for */
+    if (tell)
+        LOG("  SPU %u stops: %x at %x, %08x %08x %08x %08x\n", (unsigned)plug - 1, (unsigned)U32(at + 0x44024),
+            (unsigned)U32(at + 0x44034), (unsigned)U32(at + 0x2C090), (unsigned)U32(at + 0x2C094), (unsigned)U32(at + 0x2C098),
+            (unsigned)U32(at + 0x2C09C));
     running[n]++;
     task_switch(&native_sp[n], new_stack(handler_stack[n], STACK, on_handler_stack));
+    if (tell && plug == 1)
+        LOG("    answer %08x %08x, then %x\n", (unsigned)U32(at + 0x2C098), (unsigned)U32(at + 0x2C09C), (unsigned)U32(at + 0x44024));
     sysInterruptThreadEOI();
 }
 
