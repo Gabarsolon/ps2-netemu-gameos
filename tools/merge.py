@@ -26,8 +26,12 @@ def headers(blob):
 
 def main():
     emu, port, rpcs3 = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read(), "--rpcs3" in sys.argv
-    out = bytearray(port)
+    # The program headers must stay right behind the ELF header: a SELF's own header covers everything up to them, and
+    # the console freezes when that gets large. One page in front of the port's file makes room.
+    out = bytearray(port[:64].ljust(PAGE, b"\0") + port)
     segs = [p for p in headers(port) if not (p[0] == 1 and p[6] == 0)]
+    for p in segs:
+        p[2] += PAGE
 
     def add(va, flags, data, size):
         out.extend(bytes(-len(out) % PAGE + va % PAGE))
@@ -53,10 +57,10 @@ def main():
             if p[1] & 1:
                 p[1] |= 2
     out.extend(bytes(-len(out) % 16))
-    struct.pack_into(">QQ", out, 0x20, len(out), 0)          # program headers at the end, no sections
+    struct.pack_into(">QQ", out, 0x20, 64, 0)                # no sections
     struct.pack_into(">HHHHH", out, 0x36, 56, len(segs), 64, 0, 0)
-    for p in segs:
-        out.extend(struct.pack(">IIQQQQQQ", *p))
+    for i, p in enumerate(segs):
+        struct.pack_into(">IIQQQQQQ", out, 64 + i * 56, *p)
     open(sys.argv[3], "wb").write(out)
     print("%d segments, %.1f MiB of memory, file %.1f MiB" % (len(load), sum(p[6] for p in load) / 2**20, len(out) / 2**20))
 

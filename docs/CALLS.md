@@ -180,10 +180,11 @@ commands. The main CPU thread waits for the launch settings, so no PS2 code has 
 - **Console build** (`-DCONSOLE=1`): `kernel.c` opens the graphics context with 64 KiB pages and maps the local store of
   `spu_fe`, so the real graphics registers replace `fake_control`. It changes the instruction at `0x80000000000ebd88` for
   the length of one call. A run ends by itself after 20 seconds.
-  **First run on 2027-01-01: the console froze and needed a power cycle.** The log had no line, so the step is unknown. The
-  log file was truncated at the start, which may have lost it; it is written in place now. A digit in
-  `USRDIR/port.stage` ends the next runs early: 0 program loaded, 1 memory and graphics, 2 constructors, 3 and 4 set-up,
+  A digit in `USRDIR/port.stage` ends a run early: 0 program loaded, 1 memory and graphics, 2 constructors, 3 and 4 set-up,
   9 everything.
+  **The first two starts on 2027-01-01 froze the console**, the second one with stage 0, and neither left a line in the log.
+  Likely cause: `merge.py` put the program headers at the end of the ELF. The header of the signed file covers everything
+  up to them, so it was 13 MB long instead of 4 to 5 KB. They are at the front again; not yet confirmed on the console.
 - **Test help, to be removed:** `back_end_stand_in` accepts graphics blocks without drawing, and `fake_control` stands in
   for the graphics registers that `spu_fe` uses.
 
