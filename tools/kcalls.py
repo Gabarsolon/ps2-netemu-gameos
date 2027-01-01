@@ -8,7 +8,7 @@ with the caller's registers saved below its red zone. The code from 0x15c00 on i
 
 Stub, 10 words: open a frame, save r0 and LR, call the common part, restore them, close the frame, go back, and the
 original instruction word, which tells port_trap what to do. Calls into the emulator's low memory (0x3960 to 0x3af0)
-get a stub that returns instead. Code that the port must never reach (the old start function, its page table code, the
+get a stub that returns instead, and so do the functions in REPLACED. Code that the port must never reach (the old start function, its page table code, the
 performance counters) gets a trap instruction, so that a mistake shows its own address.
 """
 import struct
@@ -20,6 +20,8 @@ START, CODE_END = 0x16000, 0x290000
 STUBS, STUBS_END = 0x10000, 0x15C00
 FRAME = 0x500
 LOW_CALLS = (0x3960, 0x39B0, 0x3A00, 0x3A50, 0x3AA0, 0x3AF0)
+# Functions of the old kernel that the rest still calls. The port answers them; the number says which one it is.
+REPLACED = {0x16000: 1, 0x1609C: 2, 0x160FC: 3, 0x16178: 4, 0x1622C: 5, 0x16490: 6, 0x16550: 7, 0x16790: 8, 0x1637C: 9}
 NEVER = ((0x16000, 0x16E74), (0x16E74, 0x18F88), (0x1183A8, 0x118850))
 TRAP = 0x7FE00008
 
@@ -80,6 +82,8 @@ def main():
         else:
             put(a, [branch(a, stub(a + 4, w))])
             sites += 1
+    for a, n in REPLACED.items():
+        put(a, [branch(a, stub(0, n))])
     low = {t: stub(0, t) for t in LOW_CALLS}
     calls = 0
     for i, w in enumerate(code):

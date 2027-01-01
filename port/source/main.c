@@ -69,26 +69,37 @@ static s32 reserve(u32 size, u32 *a) { lv2syscall4(330, size, PAGE_64K, 0x100000
 static s32 shm_create(u32 size, u32 *id) { lv2syscall4(332, 0xFFFF000000000000ULL, size, PAGE_64K, PTR(id)); return (s32)p1; }
 static s32 shm_map(u32 a, u32 id) { lv2syscall3(334, a, id, 0x40000); return (s32)p1; }
 
-enum { EE_LOW, EE_HIGH, EE_ROM, IOP_RAM, IOP_SPAD, SPU2_RAM, SOUND, SCRATCH, VU0_DATA, GS_MEM, TRACE, BLOCKS };
+enum { EE_LOW, EE_HIGH, EE_ROM, IOP_RAM, IOP_SPAD, SPU2_RAM, SOUND, SCRATCH, VU0_DATA, GS_MEM, RING, BLOCKS };
 static const u32 block_size[BLOCKS] = {0x100000, 0x1F00000, 0x400000, 0x200000, 0x10000, 0x200000, 0x10000, 0x10000,
-                                       0x10000, 0x1700000, 0x10000};
+                                       0x10000, 0x1700000, 0x1000000};
 static const struct { u32 at, block; } view[] = {
     {EE_BASE, EE_LOW},              {EE_BASE + 0x100000, EE_HIGH},
     {EE_BASE + 0x20000000, EE_LOW}, {EE_BASE + 0x20100000, EE_HIGH}, {EE_BASE + 0x30100000, EE_HIGH},
     {EE_BASE + 0x1FC00000, EE_ROM}, {EE_BASE + 0x70000000, SCRATCH},
     {IOP_BASE, IOP_RAM},            {IOP_BASE + 0x1F800000, IOP_SPAD}, {IOP_BASE + 0x1FC00000, EE_ROM},
     {SPU2_BASE, SPU2_RAM},          {SPU2_BASE + 0x200000, SPU2_RAM},  {SOUND_BASE, SOUND},
-    {0x91000000, VU0_DATA},         {GS_BASE, GS_MEM},
+    {0x91000000, VU0_DATA},         {GS_BASE, GS_MEM},             {RING_BASE, RING},
 };
+
+static void window(u32 size, u32 wanted)
+{
+    u32 base = 0;
+    s32 r = reserve(size, &base);
+    if (r || base != wanted) {
+        LOG("window: %x at %x instead of %x\n", (unsigned)r, (unsigned)base, (unsigned)wanted);
+        leave("no address window");
+    }
+}
 
 static void map_memory(void)
 {
-    u32 base = 0, id[BLOCKS];
-    s32 r = reserve(0x80000000u, &base);
-    if (r || base != EE_BASE) {
-        LOG("window: %x at %x\n", (unsigned)r, (unsigned)base);
-        leave("no address window");
-    }
+    u32 id[BLOCKS];
+    s32 r;
+    /* The graphics context takes a free 256 MiB range for itself. The PS2 window has one it does not need, at
+     * 0xa0000000, and the order of these three steps leaves exactly that one. */
+    window(0x60000000u, EE_BASE);
+    graphics_open();
+    window(0x10000000u, 0xB0000000u);
     for (u32 i = 0; i < BLOCKS; i++)
         if ((r = shm_create(block_size[i], &id[i])) != 0) {
             LOG("memory block %u, %x bytes: %x\n", (unsigned)i, (unsigned)block_size[i], (unsigned)r);
@@ -110,6 +121,7 @@ static const struct { u32 object, at; } region[] = {
     {0x933848, 0x18000000}, {0x933860, 0x1C000000}, {0x933878, 0x04000000}, {0x933890, 0x13C00000}, {0x9316A8, IOP_BASE},
     {0x9338A8, EE_BASE + 0x1FC00000}, {0x9338C0, IOP_BASE + 0x1F800000}, {0x9338D8, SPU2_BASE}, {0x9316F0, SOUND_BASE},
     {0x931768, EE_BASE + 0x70000000}, {0x931750, EE_BASE + 0x70002000}, {0x9338F0, 0x9100C000}, {0x9316D8, GS_BASE},
+    {0x931780, RING_BASE}, {0x931708, 0x748000},
 };
 
 static void constructors(void)
@@ -138,14 +150,15 @@ static void set_up(void)
     U64(0x933F80 + 0x1D8) = 1;
     U32(0x300334) = 1;
     LOG("set-up\n");
+    lv2syscall2(169, 6, 5);
+    LOG("  6 SPUs, 5 of them raw: %x\n", (unsigned)p1);
     STEP(0x1139AC, 0, 0, 0, 0);
     for (u32 i = 0; i < 5; i++)
         STEP(0x11289C, program[i][0], program[i][1], 0, 0);
     STEP(0x11A610, 0, 0, 0, 0);
-    STEP(0x19C7C, value(0x9316A8), 0, 0, 0);
     STEP(0x205F4, -1, value(0x9316C0), value(0x9316D8), 0);
     STEP(0x20708, 0, 0, 0, 0);
-    STEP(0x1C2E4, value(0x9316F0), -1, 0, 0);
+    graphics_connect();
     STEP(0x19080, 0, 0, 0, 0);
     (void)map_of_spu;
     STEP(0x1D7E8, 0, 0, 0, 0);

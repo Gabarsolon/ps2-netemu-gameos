@@ -12,8 +12,9 @@
 /* Where tools/ps2window.py and tools/spudma.py expect the PS2's memory. */
 #define EE_BASE 0x40000000u
 #define IOP_BASE 0x80000000u
-#define SPU2_BASE 0xA0000000u
-#define SOUND_BASE 0xA0400000u
+#define SPU2_BASE 0x88000000u
+#define SOUND_BASE 0x88400000u
+#define RING_BASE 0x89000000u       /* 16 MiB of drawing data for VU1 */
 #define GS_BASE 0xB4000000u
 #define SPU_LS(n) (0xE0000000u + (n) * 0x100000u)
 
@@ -26,7 +27,15 @@ struct frame {
 };
 _Static_assert(__builtin_offsetof(struct frame, cr) == 0x218, "trap.S and struct frame differ");
 
+/* Interrupt plugs: SPU n has n + 1 for its mailbox class, n + 0x40 for class 1, n + 0x48 for errors. */
+#define INTERRUPTS 0x50
+extern struct handler { u32 code; } interrupt[INTERRUPTS];
+
+extern u64 port_state[8];
+
 void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
+void graphics_open(void);
+void graphics_connect(void);
 #endif

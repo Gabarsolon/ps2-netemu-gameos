@@ -134,7 +134,7 @@ GameOS gives raw SPUs the map of the process, the same for all. Of two ways out,
   write behind each uses its own table. 13 more in `spu_iop` load the high half from `0x2b090..0x2b130`, which is zero in
   the image and which no instruction found so far writes. They are unchanged.
 - **Sound buffer.** `spu_spu2` builds it at `0xe0000000`, now the address of the SPUs. Two constants (`0x92a0`, `0x9598`)
-  change to `0xf0000000`, and the table turns that into `0xa0400000`.
+  change to `0xf0000000`, and the table turns that into `0x88400000`.
 
 | Program | Stubs | Where in the local store | Why that place is free (read) |
 |---|---|---|---|

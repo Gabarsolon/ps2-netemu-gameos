@@ -81,8 +81,8 @@ kernel-view registers at `0xb1000000`, and what a stray access to the unused par
 | EE | `0x2_00000000` | `0x40000000..0xbfffffff` | 31 |
 | EE scratchpad, inside it | `0x2_70000000` | `0xb0000000` | offset only |
 | IOP | `0x4_00000000` | `0x80000000..0x9fffffff` | 29 |
-| SPU2 memory | `0x6_00000000` | `0xa0000000` | |
-| Sound buffer | `0x8_00000000` | `0xa0400000` | |
+| SPU2 memory | `0x6_00000000` | `0x88000000` | |
+| Sound buffer | `0x8_00000000` | `0x88400000` | |
 
 The last three sit in EE addresses `0x40000000..0x6fffffff`, where the PS2 has nothing. A game that goes there by
 mistake would reach them instead of causing a fault.

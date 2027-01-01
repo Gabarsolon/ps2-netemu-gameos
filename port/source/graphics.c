@@ -1,0 +1,58 @@
+/* The graphics chip. The emulator opens it through the hypervisor (0x1c2e4); here GameOS does that. */
+#include <sys/lv2_syscall.h>
+#include "emu.h"
+
+/* What 0x1c2e4 stores for the rest of the emulator. */
+#define GRAPHICS 0xB28A30u
+enum { CONTEXT = 0x00, MEMORY = 0x50, VIDEO = 0x58, CONTROL = 0x60, DRIVER_INFO = 0x68, REPORTS = 0x70, REPORTS_SIZE = 0x78 };
+
+static u32 memory, context;
+static u64 video, control, driver_info, reports;
+
+static s32 device_map(u64 *at, u64 *more) { lv2syscall3(675, PTR(at), PTR(more), 8); return (s32)p1; }
+static s32 video_allocate(u32 size) { lv2syscall7(668, PTR(&memory), PTR(&video), size, 0x80000, 0x300000, 15, 8); return (s32)p1; }
+static s32 context_allocate(void)
+{
+    lv2syscall6(670, PTR(&context), PTR(&control), PTR(&driver_info), PTR(&reports), memory, 0x820);
+    return (s32)p1;
+}
+
+/* Must run while exactly one 256 MiB address range is meant for it: see map_memory. */
+void graphics_open(void)
+{
+    u64 device = 0, more = 0;
+    s32 r = device_map(&device, &more);
+    LOG("graphics device: %x at %x\n", (unsigned)r, (unsigned)device);
+    r = video_allocate(0xF800000);
+    LOG("video memory: %x at %x\n", (unsigned)r, (unsigned)video);
+    if (r)
+        leave("no video memory");
+    r = context_allocate();
+    LOG("graphics context: %x, control %x, driver %x, reports %x\n", (unsigned)r, (unsigned)control, (unsigned)driver_info,
+        (unsigned)reports);
+    if (r)
+        leave("no graphics context");
+}
+
+/* The emulator builds the addresses of the control registers and reports with "oris rX,rX,high half". */
+static void set_high_half(u32 at, u64 address)
+{
+    U32(at) = (U32(at) & 0xFFFF0000u) | (u32)(address >> 16 & 0xFFFF);
+    __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0; isync" : : "r"(at));
+}
+
+void graphics_connect(void)
+{
+    static const u32 uses_control[] = {0x1BEE4, 0x1BEE8, 0x285F78}, uses_reports[] = {0x1157BC};
+    for (u32 i = 0; i < 3; i++)
+        set_high_half(uses_control[i], control);
+    set_high_half(uses_reports[0], reports);
+    U32(GRAPHICS + CONTEXT) = context;
+    U32(GRAPHICS + MEMORY) = memory;
+    U64(GRAPHICS + VIDEO) = video;
+    U64(GRAPHICS + CONTROL) = control;
+    U64(GRAPHICS + DRIVER_INFO) = driver_info;
+    U64(GRAPHICS + REPORTS) = reports;
+    U64(GRAPHICS + REPORTS_SIZE) = 0x10000;
+    LOG("  graphics driver version %x\n", (unsigned)U32((u32)driver_info));
+}

@@ -26,7 +26,7 @@ LIMIT = 0x749730                                            # pointer: no progra
 FIRST = 0x825580
 LNOP = 0x00200000
 
-EE, IOP, IOP_ROM, SPU2, SOUND, SPR = 0x40000000, 0x80000000, 0x90000000, 0xA0000000, 0xA0400000, 0xB0000000
+EE, IOP, IOP_ROM, SPU2, SOUND, SPR = 0x40000000, 0x80000000, 0x90000000, 0x88000000, 0x88400000, 0xB0000000
 GS, VIDEO = 0xB0000000, 0xC0000000                          # GS: the memory itself starts at +0x4000000
 SPUS = 0xE0000000
 RSX_IO, VU1_RING, PAGE17, AREA16, TRACE, VU0_IO = 'rsx_io', 'vu1_ring', 'page_0x17', 'area_0x16', 'trace', 'vu0_io'

@@ -4,8 +4,8 @@ Usage: python ps2window.py <output of rebase.py> <output.elf>
 
   EE    0x2_00000000 + address   ->  0x40000000 + (address & 0x7fffffff)
   IOP   0x4_00000000 + address   ->  0x80000000 + (address & 0x1fffffff)    in the unused part of the EE window
-  SPU2  0x6_00000000 + offset    ->  0xa0000000 + offset
-  sound 0x8_00000000 + offset    ->  0xa0400000 + offset
+  SPU2  0x6_00000000 + offset    ->  0x88000000 + offset
+  sound 0x8_00000000 + offset    ->  0x88400000 + offset
 
 The emulator makes a base with "li rX,2; sldi rX,rX,32". Shifting by 29 gives the new one, and 4 becomes the IOP's.
 The clrldi in front of the access then clears more bits, and "or" becomes "add" because the bits can overlap.
@@ -17,7 +17,7 @@ import fixedaddr as f
 import highaddr as h
 import rebase as r
 
-EE, IOP, SPU2, SOUND = 0x40000000, 0x80000000, 0xA0000000, 0xA0400000
+EE, IOP, SPU2, SOUND = 0x40000000, 0x80000000, 0x88000000, 0x88400000
 KEEP = {2: 33, 4: 35}                   # first bit kept by the new clrldi
 SCRATCHPAD = 36                         # the same for an offset into the scratchpad
 DEFINED = {0x47418: 0x473D0}            # definitions that are not the closest one in address order
@@ -166,8 +166,8 @@ class Patch:
                 self.follow(va, reg, number)
             else:
                 assert src == reg, hex(va)
-                self.put(li, 0x38000000 | src << 21 | (5 if number == 6 else SOUND >> 22))
-                self.put(va, sldi(reg, src, 29 if number == 6 else 22))
+                self.put(li, 0x38000000 | src << 21 | (SPU2 if number == 6 else SOUND) >> 22)
+                self.put(va, sldi(reg, src, 22))
                 self.add("base SPU2" if number == 6 else "base sound")
 
     def is_command(self, va, reg):
