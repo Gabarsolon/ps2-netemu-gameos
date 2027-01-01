@@ -158,6 +158,9 @@ static const struct { u32 at, block; } view[] = {
     {EE_BASE + 0x20000000, EE_LOW}, {EE_BASE + 0x20100000, EE_HIGH}, {EE_BASE + 0x30100000, EE_HIGH},
     {EE_BASE + 0x1FC00000, EE_ROM}, {EE_BASE + 0x3FC00000, EE_ROM}, /* 0x9fc00000 and 0xbfc00000 */
     {EE_BASE + 0x70000000, SCRATCH},
+    /* The PS2's kernel maps 0xffff8000 to 0x78000, for stacks that start at 0; the idle thread has one. Nobody reads it at the
+     * other address, so the unused end of the scratchpad's block serves. */
+    {EE_BASE + 0x7FF00000, SCRATCH},
     {IOP_BASE, IOP_RAM},            {IOP_BASE + 0x1F800000, IOP_SPAD}, {IOP_BASE + 0x1FC00000, EE_ROM},
     {SPU2_BASE, SPU2_RAM},          {SPU2_BASE + 0x200000, SPU2_RAM},  {SOUND_BASE, SOUND},
     /* VU0 sees VU1's registers behind its data memory. The real ones are in the VU1 program's local store; here VU0 gets
