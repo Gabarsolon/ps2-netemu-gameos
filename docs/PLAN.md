@@ -35,7 +35,10 @@ accesses. See obstacle 1 in FEASIBILITY.md.
 - `test4_spumap`: plain transfers work on 5 raw SPUs. Setting the maps through the kernel powered off the console
   (2027-01-01), so that way is dropped.
 - `tools/spudma.py` translates the transfer addresses inside the SPU programs. Checked on the PC, not run.
-- Next: the scheduler and the new start function.
+- `port/`: the scheduler and the new start function run in RPCS3 up to the first graphics commands.
+- `test5_rawspu6`: GameOS gives 5 raw SPUs, not 6, even with the changed check.
+- Next: graphics access to SPU memory with 64 KiB pages, then one SPU role as a thread. See [CALLS.md](CALLS.md),
+  "What blocks graphics".
 
 ## Go / no-go tests
 Each is a small standalone program for the console. Test 1 comes first because the design depends on it.

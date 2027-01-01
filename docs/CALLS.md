@@ -190,6 +190,13 @@ Two ways:
 | Cost | needs custom firmware, temporary until a restart | much more patching, extra copies |
 | Test in RPCS3 | no | yes |
 
-The comparison (4.93 CEX): `0x800000000004ae78` holds `409d0020` (`ble`), which refuses 6 raw out of 6. `419c0020` (`blt`)
-would accept it. From reading the code only: `0x38328` then hands all 6 normal SPUs out as raw ones, and the table of raw
-SPUs at `+0x21d8` has room for 8. Not tried.
+**Tried on the console on 2027-01-01 (`test5_rawspu6`), no crash:**
+
+- **Sixth raw SPU: refused.** With the comparison at `0x800000000004ae78` changed from `409d0020` (`ble`) to `419c0020`
+  (`blt`), call 169 gets further and then answers `0x8001000a` (busy). Three SPU thread groups of the system each need one
+  normal SPU, and `0x38328` keeps enough SPUs for them. Dropped: getting past that check would leave those groups without
+  an SPU. So 5 SPUs are raw and one role has to run as an SPU thread. It should be a role whose local store the graphics
+  chip does not use, which leaves IOP, SPU2, VU1 and EE DMA. Not designed yet.
+- **Local stores for the graphics chip: open.** Call 221 is reachable through call 10 but refuses the local store, because
+  GameOS opens its graphics contexts with 1 MiB pages. 64 KiB pages need flag bit 2, which call 670 removes with the
+  instruction at `0x80000000000ebd88` (`549b0536`, would become `549b053e`). The test for that is built, not run.

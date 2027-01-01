@@ -12,3 +12,4 @@ local/
 build/
 stage/
 out/
+build_*/
