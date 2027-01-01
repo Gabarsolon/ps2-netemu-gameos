@@ -11,6 +11,9 @@ save area per program is enough.
 - Transfer lists: the address written is in the local store, so those writes stay. `spu_spu2` gets its two list bases
   translated where they are stored. The graphics lists only point at graphics memory, which keeps its address.
 - Writes of a high address half (`wrch $ch17`) become `lnop`, and the write that follows uses a second table.
+- The graphics front end has only 1 KiB for this, because the graphics chip's command queue starts at 0x27000 (the main CPU
+  passes that place as a parameter, see 0x28cacc). It never uses registers 117 to 127, so its stubs save nothing and
+  share one routine.
 - The stubs of five programs go behind the end of the program. Those programs move to a new segment at NEW_AREA.
 - A range whose new place is not decided yet, or that a program should not use, gives an address at 0xf0000000. A process
   has nothing there, so a transfer to it stops with an error. `LATER` lists the ones the start function has to fill in.
@@ -36,9 +39,10 @@ LATER = {RSX_IO: '0x80000000', VU1_RING: '0xc_00000000', PAGE17: '0x17_00000000'
 
 
 class Program:
-    def __init__(self, start, size, code, writes, stubs, table, lists=(), high=(), high_table=None, room=0x40000):
+    def __init__(self, start, size, code, writes, stubs, table, lists=(), high=(), high_table=None, room=0x40000, spare=()):
         self.start, self.size, self.code, self.writes, self.stubs = start, size, code, writes, stubs
         self.table, self.lists, self.high, self.high_table, self.room = table, lists, high, high_table, room
+        self.spare = spare                                  # registers the program never uses
 
 
 PROGRAMS = {
@@ -53,7 +57,7 @@ PROGRAMS = {
     'vu1': Program(0x8B4600, 0xB000, (0x8000, 0x9100), 13, 0xAC00, {0xD: PAGE17, 7: SHADOW, 0xE: SPUS}, room=0xB000,
                    high=(0x8664, 0x8FBC), high_table={0: VU1_RING}),
     'fe': Program(0x8BF600, 0x26C00, (0xC00, 0x16400), 76, 0x26C00, {0xA: RSX_IO, 0xB: GS, 0xD: PAGE17, 7: SHADOW, 0xE: SPUS},
-                  room=0x30000, lists=(0x40A0, 0x41BC, 0x12A28, 0x12D88, 0x10DF4, 0x110F8, 0x11B4C, 0x12CCC)),
+                  room=0x27000, spare=(117, 118, 119, 120), lists=(0x40A0, 0x41BC, 0x12A28, 0x12D88, 0x10DF4, 0x110F8, 0x11B4C, 0x12CCC)),
     'be': Program(0x8E6200, 0x10A00, (0x500, 0xF800), 32, 0x10A00, {0xA: RSX_IO, 0xB: GS, 7: SHADOW, 0xE: SPUS}, room=0x14000),
     'ipu': Program(0x8F6C00, 0x3A300, (0x31800, 0x39600), 47, 0x3A300,
                    {0: EE, 8: SPR, 0xA: RSX_IO, 0xB: GS, 0xD: PAGE17, 7: SHADOW, 0xE: SPUS}),
@@ -123,6 +127,25 @@ class Image:
         self.at += 4 * len(code)
         self.sites[site] = ('channel' if store is None else store, x, tab)
 
+    def routine(self, tab):
+        """The shared part: translate register x, write the channel, go back through the link register."""
+        a, b, link, x = self.p.spare
+        for w in (rr(0x079, a, x, -28), 0x21 << 25 | tab << 7 | b, rr(0x07B, a, a, 2), rr(0x1C4, b, b, a),
+                  rr(0x1DC, b, b, a), rr(0x0C0, b, x, b), 0x10D << 21 | 18 << 7 | b, 0x1A8 << 21 | link << 7):
+            self.put(self.at, w)
+            self.at += 4
+        return self.at - 32
+
+    def short_stub(self, site, tab, routine):
+        _, _, link, copy = self.p.spare
+        x, pc = self.word(site) & 127, self.at
+        self.put(pc, 0x04 << 24 | x << 7 | copy)            # ori copy,x,0
+        self.put(pc + 4, relative(0x066, link, pc + 4, routine))
+        self.put(pc + 8, relative(0x064, 0, pc + 8, site + 4))
+        self.put(site, relative(0x064, 0, site, pc))
+        self.at += 12
+        self.sites[site] = ('channel', x, tab)
+
     def patch(self):
         p = self.p
         writes = self.channel(18)
@@ -144,10 +167,15 @@ class Image:
                         raise SystemExit('%s: no address write behind %x' % (self.name, a))
                     special[follow] = t
                     self.put(a, LNOP)
-        self.save = self.at
-        self.at += 32
+        if p.spare:
+            routine = self.routine(main)
+        else:
+            self.save = self.at
+            self.at += 32
         for a in writes:
-            if a not in p.lists:
+            if a not in p.lists and p.spare:
+                self.short_stub(a, main, routine)
+            elif a not in p.lists:
                 self.stub(a, special.get(a, main))
         if self.name == 'spu2':
             for a in SOUND_BASE:
@@ -185,6 +213,13 @@ def run(d, pc, regs, stop):
         pc += 4
         if op9 == 0x064:
             pc = near
+        elif op9 == 0x066:
+            regs[t], pc = pc << 96, near
+        elif op11 == 0x1A8:
+            pc = regs[a] >> 96 & 0x3FFFC
+        elif w >> 24 == 0x04:
+            assert not w >> 14 & 0x3FF
+            regs[t] = regs[a]
         elif op9 == 0x047:
             d[near & ~15:(near & ~15) + 16] = regs[t].to_bytes(16, 'big')
         elif op9 == 0x067:
@@ -243,6 +278,8 @@ def check(image, rng):
             out = run(d, site, regs, site + 4)
             want = expected(maps[tab], before[x] >> 96)
             got = out if kind == 'channel' else [(18, int.from_bytes(d[kind:kind + 4], 'big'))]
+            for spare in p.spare:
+                regs[spare] = before[spare]
             if regs != before or got != [(18, want)] or (kind != 'channel' and out):
                 raise SystemExit('%s: stub of %x is wrong' % (image.name, site))
             runs += 1

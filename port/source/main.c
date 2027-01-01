@@ -14,6 +14,7 @@
 #include <sys/file.h>
 #include <sys/lv2_syscall.h>
 #include <sys/process.h>
+#include <sys/thread.h>
 #include "emu.h"
 
 SYS_PROCESS_PARAM(1001, 0x10000);
@@ -44,9 +45,38 @@ void LOG(const char *format, ...)
     sysLv2FsFsync(out);
 }
 
+#ifdef CONSOLE
+/* The graphics chip must let go of the local stores before the SPUs go back to GameOS. */
+static void clean_up(void)
+{
+    LOG("graphics: %x\n", (unsigned)graphics_close());
+    for (u32 n = 0; n < RAW_SPUS; n++) {
+        lv2syscall1(161, n);
+        LOG("SPU %u: %x\n", (unsigned)n, (unsigned)p1);
+    }
+    LOG("cleaned up\n");
+}
+
+/* Ends a trial run in any case, so that the console gets back to the XMB. */
+static void end_of_trial(void *unused)
+{
+    (void)unused;
+    lv2syscall1(141, 20000000);
+    leave("the trial time is over");
+}
+#endif
+
+static void sleep_us(u32 us) { lv2syscall1(141, us); }
+
 void leave(const char *why)
 {
+    static volatile u32 once;
+    while (__sync_lock_test_and_set(&once, 1))
+        sleep_us(1000000);
     LOG("port stopped: %s\n", why);
+#ifdef CONSOLE
+    clean_up();
+#endif
     lv2syscall1(22, 1);
     for (;;)
         ;
@@ -203,14 +233,19 @@ static void set_up(void)
 
 /* tools/spudma.py gives each SPU program a table that turns its addresses into addresses of this process. These
  * entries were open there. Each one is the new address minus the SPU address it belongs to, modulo 2^32. */
+#ifdef CONSOLE
+#define FRONT_END_CONTROL 0                                     /* the real graphics registers */
+#else
+#define FRONT_END_CONTROL (PTR(fake_control) - 0xA0100000u)     /* RPCS3 cannot run commands out of a local store */
+#endif
 static void finish_spu_tables(void)
 {
     const struct { u32 word, value; } open[] = {
         {0x1C1CE34, 0x757000 - 0xD0000000u}, {0x1C56934, 0x757000 - 0xD0000000u}, {0x8B3634, 0x757000 - 0xD0000000u},
-        {0x8BF234, 0x757000 - 0xD0000000u},  {0x1C7F034, 0x757000 - 0xD0000000u}, {0x1CCB134, 0x757000 - 0xD0000000u},
+        {0x8BF234, 0x757000 - 0xD0000000u},  {0x1C7F034, 0x757000 - 0xD0000000u}, {0x1CCA7B4, 0x757000 - 0xD0000000u},
         /* graphics registers: three programs get their address from the main CPU code, which already has the new one.
          * spu_spu2 reads the reports at 0xa0020000 itself. */
-        {0x1C7F028, PTR(fake_control) - 0xA0100000u}, {0x1C907A8, 0}, {0x1CCB128, 0}, {0x1C56928, 0xA0300000u - 0xA0020000u},
+        {0x1C7F028, FRONT_END_CONTROL}, {0x1C8FE28, 0}, {0x1CCA7A8, 0}, {0x1C56928, 0xA0300000u - 0xA0020000u},
         {0x1C5690C, 0xC0000000u - 0x30000000u},                     /* video memory */
         {0x8BF240, RING_BASE},
         {0x8B3604, 0x9100C000u - 0x11004000u},                      /* VU0 data memory, for DMA from EE memory */
@@ -264,6 +299,10 @@ int main(void)
     LOG("port starts\n");
     __asm__ volatile("mr %0,2" : "=r"(toc));
     __asm__ volatile("mr %0,13" : "=r"(tls));
+#ifdef CONSOLE
+    sys_ppu_thread_t end;
+    sysThreadCreate(&end, end_of_trial, NULL, 10, 0x4000, 0, (char *)"end of trial");
+#endif
     port_state[0] = toc;
     port_state[1] = port_state[2] = tls;
     map_memory();

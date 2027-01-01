@@ -403,6 +403,23 @@ static void trap_everything(void)
 }
 #endif
 
+/* tools/spudma.py put code into places of the SPU programs that looked unused. Says when something writes there. */
+static void check_spu_code(void)
+{
+    static const struct { u32 image, from, to, save; } place[RAW_SPUS] = {       /* save: 32 bytes that do change */
+        {0x1BE0000, 0x3CE00, 0x3E500, 0x3CEC0}, {0x1C1E500, 0x38400, 0x39EA0, 0x38440}, {0x8B4600, 0xAC00, 0xAF10, 0xAC80},
+        {0x89A600, 0x19000, 0x19E70, 0x19040},  {0x1C58400, 0x26C00, 0x26F90, 0},
+    };
+    for (u32 n = 0; n < RAW_SPUS; n++) {
+        u32 wrong = 0, first = 0;
+        for (u32 a = place[n].from; a < place[n].to; a += 4)
+            if (a - place[n].save >= 32 && U32(SPU_LS(n) + a) != U32(place[n].image + a) && !wrong++)
+                first = a;
+        if (wrong)
+            LOG("  SPU %u: %u words of our code overwritten, first at %x\n", (unsigned)n, (unsigned)wrong, (unsigned)first);
+    }
+}
+
 /* Says what runs, for the log. */
 static void watch(void *arg)
 {
@@ -419,6 +436,7 @@ static void watch(void *arg)
         for (u32 i = 0; i < RAW_SPUS; i++)                  /* status and next instruction of every SPU */
             LOG(" | SPU %u %x at %x", (unsigned)i, (unsigned)U32(0xE0044024 + i * 0x100000), (unsigned)U32(0xE0044034 + i * 0x100000));
         LOG("]\n");
+        check_spu_code();
 #ifdef TRAP_AFTER
         if (n == TRAP_AFTER)
             trap_everything();

@@ -12,9 +12,24 @@ static u64 video, control, driver_info, reports;
 
 static s32 device_map(u64 *at, u64 *more) { lv2syscall3(675, PTR(at), PTR(more), 8); return (s32)p1; }
 static s32 video_allocate(u32 size) { lv2syscall7(668, PTR(&handle), PTR(&video), size, 0x80000, 0x300000, 15, 8); return (s32)p1; }
+#ifdef CONSOLE
+#define CONTEXT_FLAGS 0x822                                     /* 2: pages of 64 KiB, for the local stores */
+#define context_open() with_small_pages(context_allocate)
+#else
+#define CONTEXT_FLAGS 0x820
+#define context_open() context_allocate()
+#endif
 static s32 context_allocate(void)
 {
-    lv2syscall6(670, PTR(&context), PTR(&control), PTR(&driver_info), PTR(&reports), handle, 0x820);
+    lv2syscall6(670, PTR(&context), PTR(&control), PTR(&driver_info), PTR(&reports), handle, CONTEXT_FLAGS);
+    return (s32)p1;
+}
+
+s32 graphics_close(void)
+{
+    if (!context)
+        return 0;
+    lv2syscall1(671, context);
     return (s32)p1;
 }
 
@@ -28,7 +43,7 @@ void graphics_open(void)
     LOG("video memory: %x at %x\n", (unsigned)r, (unsigned)video);
     if (r)
         leave("no video memory");
-    r = context_allocate();
+    r = context_open();
     LOG("graphics context: %x, control %x, driver %x, reports %x\n", (unsigned)r, (unsigned)control, (unsigned)driver_info,
         (unsigned)reports);
     if (r)
@@ -71,7 +86,13 @@ s32 graphics_attribute(u32 what, u64 a, u64 b, u64 c, u64 d)
 static s32 map(u32 io, u32 address, u32 size, u64 flags) { lv2syscall5(672, context, io, address, size, flags); return (s32)p1; }
 s32 graphics_map(u32 io, u32 address, u32 size, u64 flags)
 {
-    s32 r = map(io, address, size, flags);
+    s32 r;
+#ifdef CONSOLE
+    if (address >= SPU_LS(0) && address < SPU_LS(RAW_SPUS))
+        r = map_local_store(context, io, address, size, flags);
+    else
+#endif
+        r = map(io, address, size, flags);
     LOG("    graphics sees %x (%x bytes) at %x: %x\n", (unsigned)address, (unsigned)size, (unsigned)io, (unsigned)r);
     return r;
 }

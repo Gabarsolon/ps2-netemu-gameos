@@ -142,11 +142,16 @@ GameOS gives raw SPUs the map of the process, the same for all. Of two ways out,
 | `spu_spu2` | 140 | `0x38400..0x39ea0` | the program itself checks that it ends below `0x3f000` and leaves the rest to the stack |
 | `spu_eedma` | 75 | `0x19000..0x19e70` | zero padding in front of an aligned buffer |
 | `spu_vu1` | 13 | `0xac00..0xaf10` | zero padding in front of an aligned buffer |
-| graphics front end | 68 | `0x26c00..0x27920` | behind the program and its stack; nothing refers to it |
+| graphics front end | 68 | `0x26c00..0x26f90` | behind the program and its stack, in front of the command queue at `0x27000`; short stubs, see below |
 | graphics back end | 32 | `0x10a00..0x11060` | between the last table and an aligned buffer |
 | `spu_ipu` | 47 | `0x3a300..0x3ac30` | behind the program; nothing refers to it |
 
-An address that is computed at run time could still reach one of these places. The first runs should compare the stubs with
+The first version of the front end's stubs reached `0x27920`, into the command queue that the graphics chip reads. The main
+CPU passes that place as a parameter (`0x28cacc`), so nothing in the SPU program shows it. The stubs now use registers 117 to
+120, which the program never uses, and share one routine.
+
+An address that is computed at run time could still reach one of these places. `check_spu_code` in `port/source/sched.c`
+compares them with the image while the emulator runs. The first runs should compare the stubs with
 the original image.
 
 The programs that grow move to a new segment at `0x1be0000` (0.92 MiB), and the emulator's pointer table follows. The
@@ -172,6 +177,9 @@ commands. The main CPU thread waits for the launch settings, so no PS2 code has 
   Interrupts and the timer are written, but none has fired yet.
 - **Files** (`files.c`): the emulator's own file layer answers through GameOS. The disc image is a plain file.
 - **Left out:** the video decoder (`0x1fc38`), so PS2 videos cannot work yet.
+- **Console build** (`-DCONSOLE=1`, not run yet): `kernel.c` opens the graphics context with 64 KiB pages and maps the local
+  store of `spu_fe`, so the real graphics registers replace `fake_control`. It changes the instruction at
+  `0x80000000000ebd88` for the length of one call. The run ends by itself after 20 seconds.
 - **Test help, to be removed:** `back_end_stand_in` accepts graphics blocks without drawing, and `fake_control` stands in
   for the graphics registers that `spu_fe` uses.
 
@@ -197,6 +205,8 @@ Two ways:
   normal SPU, and `0x38328` keeps enough SPUs for them. Dropped: getting past that check would leave those groups without
   an SPU. So 5 SPUs are raw and one role has to run as an SPU thread. It should be a role whose local store the graphics
   chip does not use, which leaves IOP, SPU2, VU1 and EE DMA. Not designed yet.
+  VU1 looks best so far (read): no other SPU program holds its address, and the main CPU reaches it from three places
+  plus a pointer at `0xb5b550`. But `0x1f900` puts linked lists with main CPU pointers into its local store.
 - **Local stores for the graphics chip: works.** Call 221 is reachable through call 10 but at first refused the local store, because
   GameOS opens its graphics contexts with 1 MiB pages. 64 KiB pages need flag bit 2, which call 670 removes with the
   instruction at `0x80000000000ebd88`. With `549b0536` changed to `549b053e` during call 670, the mapping is

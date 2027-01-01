@@ -1,0 +1,53 @@
+/* What GameOS has no call for. Needs LV2 4.93 CEX with Cobra: call 6 reads and 7 writes kernel memory, 10 calls the
+ * hypervisor. test5_rawspu6 shows that both parts work on the console. Not compiled for RPCS3, which has none of it. */
+#ifdef CONSOLE
+#include <sys/lv2_syscall.h>
+#include "emu.h"
+
+#define KERNEL 0x8000000000000000ULL
+#define FLAGS (KERNEL + 0xEBD88)            /* call 670: rlwinm r27,r4,0,20,27 ; mr r28,r3 */
+#define FLAGS_OLD 0x549B05367C7C1B78ULL
+#define FLAGS_NEW 0x549B053E7C7C1B78ULL     /* rlwinm r27,r4,0,20,31: lets the flag for 64 KiB pages through */
+#define RAW_TABLE (KERNEL + 0x349010)
+
+static u64 peek(u64 a) { lv2syscall1(6, a); return p1; }
+static void poke(u64 a, u64 v) { lv2syscall2(7, a, v); }
+
+/* Runs 128 KiB of code, so that no old kernel instruction stays in the instruction cache. */
+__attribute__((noinline)) static void fill_instruction_cache(void) { __asm__ volatile(".rept 32768\n nop\n .endr"); }
+
+/* Runs open() while call 670 accepts the page size flag. The kernel is as before when this returns. */
+s32 with_small_pages(s32 (*open)(void))
+{
+    if (peek(FLAGS) != FLAGS_OLD)
+        leave("not the kernel this was made for");
+    LOG("  kernel: let the page size flag through\n");
+    poke(FLAGS, FLAGS_NEW);
+    fill_instruction_cache();
+    s32 r = open();
+    poke(FLAGS, FLAGS_OLD);
+    fill_instruction_cache();
+    LOG("  kernel: %s\n", peek(FLAGS) == FLAGS_OLD ? "as before" : "NOT RESTORED");
+    return r;
+}
+
+/* Shows part of the local store of a raw SPU to the graphics chip. */
+s32 map_local_store(u32 context, u32 io, u32 address, u32 size, u64 flags)
+{
+    u32 n = (address - SPU_LS(0)) >> 20, offset = address & 0xFFFFF;
+    u64 table = peek(RAW_TABLE), raw, spu, real;
+    if (n >= RAW_SPUS || offset + size > 0x40000 || table >> 28 != KERNEL >> 28)
+        return -1;
+    raw = peek(table + 0x21D8 + 8 * n);
+    if (raw >> 60 != 8 || raw & 7)
+        return -1;
+    spu = peek(raw);
+    if (spu >> 60 != 8 || spu & 7)
+        return -1;
+    real = peek(spu + 0x58);
+    if (!real || real & 0x3FFFF)
+        return -1;
+    lv2syscall8(10, context, io, real + offset, size, flags, 0, 0, 221);
+    return (s32)p1;
+}
+#endif
