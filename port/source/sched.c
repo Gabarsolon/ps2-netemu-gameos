@@ -120,13 +120,27 @@ static void send(u64 bits)
 
 static s32 wait_for_work(void) { lv2syscall2(92, work, 1000); return (s32)p1; }
 
-static struct task *next_task(void)
+/* Every task gets every event, whoever looks first. */
+static u64 hand_out(void)
 {
     u64 bits = __sync_fetch_and_and(&pending, 0);
+    for (u32 i = 0; i < TASKS; i++)
+        task[i].arrived |= bits;
+    return bits;
+}
+
+static u32 compiles, for_others;                            /* test help: VU1 code to translate; seen first by another task */
+void log_events(void)
+{
+    LOG("    [VU1 programs: %u translated, %u of them asked for while another task took events]\n", (unsigned)compiles, (unsigned)for_others);
+}
+
+static struct task *next_task(void)
+{
     struct task *best = NULL;
+    hand_out();
     for (u32 i = 0; i < TASKS; i++) {
         struct task *t = &task[i];
-        t->arrived |= bits;
         if (!t->blocked && ((t->arrived & t->wait) || !t->wait))
             best = t;
     }
@@ -254,6 +268,8 @@ void kernel(struct frame *f, u32 number)
     case 8:                                                 /* send */
         bits = r[3] & ~(3ULL << 62);
         send(bits);
+        if (bits & 8)
+            compiles++;
         if (!c->depth && !thread && current && current->context.ee)
             reschedule(0);
         return;
@@ -261,7 +277,8 @@ void kernel(struct frame *f, u32 number)
         bits = r[3] & ~(3ULL << 62);
         if (!current)
             leave("event call outside of a task");
-        current->arrived |= __sync_fetch_and_and(&pending, 0);
+        if (hand_out() & 8)
+            for_others++;
         r[3] = current->arrived & bits;
         current->arrived &= ~bits;
         return;

@@ -75,6 +75,7 @@ void log_disc(int all)
     LOG("    [disc: %u reads, %u KiB, %u ms, last at sector %x]\n", (unsigned)disc_reads, (unsigned)(disc_bytes >> 10), (unsigned)(disc_us / 1000),
         (unsigned)disc_read[(disc_reads - 1) % READS].sector);
     log_drive_reads();
+    log_events();
     for (u32 i = disc_reads > READS ? disc_reads - READS : 0; all && i < disc_reads; i++)
         LOG("  disc read %u at %u ms: sector %x, %x bytes, %u us\n", (unsigned)i, (unsigned)disc_read[i % READS].ms, (unsigned)disc_read[i % READS].sector,
             (unsigned)disc_read[i % READS].size, (unsigned)disc_read[i % READS].took);

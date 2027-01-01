@@ -112,6 +112,67 @@ static void log_to_file(void)
 }
 
 /* Test help: stops every raw SPU, says where it was, and writes its local store to /dev_hdd0/tmp/port_spu<n>.bin. */
+/* Test help: stops the SPUs for a moment, saves where they are, their registers and their memory, and lets them go on.
+ * A small program in the place of some code of theirs stores the registers. */
+static void snapshot(void)
+{
+    static const u32 code[RAW_SPUS] = {0x30000, 0x1000, 0x8000, 0x15000, 0x4000};
+    enum { PLACES = 24, STORE = 128 * 4 + 16, WORDS = (STORE + 2048) / 4 };
+    static u32 saved[RAW_SPUS][WORDS], next[RAW_SPUS], part[0x1000];
+    s32 file;
+    u64 done;
+    for (u32 i = 0; i < PLACES; i++) {
+        char line[100];
+        int at = 0;
+        for (u32 n = 0; n < RAW_SPUS; n++) {
+            u32 ps = SPU_LS(n) + 0x40000;
+            U32(ps + 0x401C) = 0;
+            while (U32(ps + 0x4024) & 1)
+                ;
+            at += snprintf(line + at, sizeof line - at, " %x", (unsigned)(next[n] = U32(ps + 0x4034)));
+            if (i < PLACES - 1)
+                U32(ps + 0x401C) = 1;
+        }
+        LOG("  SPUs at%s\n", line);
+        if (i < PLACES - 1)
+            sleep_us(1700);
+    }
+    for (u32 n = 0; n < RAW_SPUS; n++) {
+        u32 ps = SPU_LS(n) + 0x40000, to = SPU_LS(n) + code[n];
+        for (u32 i = 0; i < WORDS; i++)
+            saved[n][i] = U32(to + i * 4);
+        for (u32 i = 0; i < 128; i++)
+            U32(to + i * 4) = 0x20800000 | (code[n] + STORE + i * 16) >> 2 << 7 | i;
+        U32(to + 128 * 4) = 0;
+        __asm__ volatile("sync");
+        U32(ps + 0x4034) = code[n];
+        U32(ps + 0x401C) = 1;
+        do
+            sleep_us(100);
+        while (U32(ps + 0x4024) & 1);
+    }
+    if (!sysLv2FsOpen("/dev_hdd0/tmp/port_snap.bin", SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0)) {
+        for (u32 n = 0; n < RAW_SPUS; n++)
+            for (u32 a = 0; a < 0x40000; a += sizeof part) {
+                for (u32 i = 0; i < sizeof part / 4; i++)
+                    part[i] = U32(SPU_LS(n) + a + i * 4);
+                sysLv2FsWrite(file, part, sizeof part, &done);
+            }
+        sysLv2FsWrite(file, saved, sizeof saved, &done);
+        sysLv2FsWrite(file, next, sizeof next, &done);
+        sysLv2FsClose(file);
+    }
+    for (u32 n = 0; n < RAW_SPUS; n++) {
+        u32 ps = SPU_LS(n) + 0x40000;
+        for (u32 i = 0; i < WORDS; i++)
+            U32(SPU_LS(n) + code[n] + i * 4) = saved[n][i];
+        __asm__ volatile("sync");
+        U32(ps + 0x4034) = next[n];
+        U32(ps + 0x401C) = 1;
+    }
+    LOG("snapshot saved\n");
+}
+
 void dump_spus(void)
 {
     static u32 part[0x1000];
@@ -240,6 +301,10 @@ static void end_of_trial(void *unused)
             sysLv2FsClose(file);
             if (got)
                 command = text[0], sysLv2FsUnlink(COMMAND_FILE);
+            if (command == 's') {
+                snapshot();
+                command = 0;
+            }
         }
         if (quit_wanted)
             command = 'q';

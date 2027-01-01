@@ -86,6 +86,7 @@ void drive_stop(void);
 s64 drive_read(u64 offset, void *at, s32 size);
 u64 drive_size(void);
 void log_drive_reads(void);
+void log_events(void);
 void wait_for_disc(void);
 void disc_arrived(void);
 int next_line_is_dead(void);
