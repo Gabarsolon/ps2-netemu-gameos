@@ -68,7 +68,8 @@ IOP_EE = (0x3A654, 0x3A6C4, 0x3A6EC)
 IOP_EE_TABLE = {0: EE, 1: EE + 0x10000000}
 # The device side of the I/O channels 3 (disc), 8 (hard disk), 11 and 12 (pads, memory cards). The main CPU hands these
 # buffers over (0x11e6dc), and they are addresses of this process already.
-IOP_BUFFERS = (0x34D4C, 0x3504C, 0x3510C, 0x38834, 0x388B4)
+IOP_BUFFERS = (0x34D4C, 0x3504C, 0x3510C, 0x38834, 0x388B4,
+               0x34E0C, 0x34F8C, 0x386B4, 0x387B4)          # 4 and 7 (sound): port/source/sound.c gives the buffers
 # spu_spu2 builds sound buffer addresses at 0xe0000000, where the SPUs are now. It gets 0xf0000000 instead.
 SOUND_BASE = (0x92A0, 0x9598)
 LIST_BASE = {0x178DC: 0x35520, 0x178E4: 0x35530}            # stqr of a list base -> where it is stored

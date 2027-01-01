@@ -375,6 +375,15 @@ static void set_up_2(void)
     STEP(0x1F900, 0, 0, 0, 0);
     STEP(0x1FAB0, 0, 0, 0, 0);
     STEP(0x1E724, 0, 0, 0, 0);
+    /* The emulator sets these in the SPUs' privileged registers (0x1ecf4, 0x1f940, 0x20520), which a process cannot reach.
+     * 1 and 2: several senders' bits add up in signal register 1 and 2, instead of the last one winning. */
+    LOG("front end at %llx\n", (unsigned long long)U64(0x305F240 + 56));
+    static const struct { u32 spu, mode; } modes[] = {{0, 3}, {2, 2}, {4, 3}};
+    for (u32 i = 0; i < sizeof modes / sizeof *modes; i++) {
+        lv2syscall2(196, modes[i].spu, modes[i].mode);
+        LOG("SPU %u signal mode: %x\n", (unsigned)modes[i].spu, (unsigned)p1);
+    }
+    sound_stand_in(memory(0x10000));
     LOG("second part done\n");
 }
 

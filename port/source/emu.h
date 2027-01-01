@@ -58,6 +58,7 @@ void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
 void flip_done(void);
+void sound_stand_in(u32 buffer);                            /* sound.c */
 void graphics_open(void);
 s32 graphics_close(void);
 void sleep_us(u32 us);
