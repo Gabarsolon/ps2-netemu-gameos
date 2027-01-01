@@ -31,6 +31,8 @@ FIXES = {0x1FF18: (0x38600006, 0x3C608800), 0x1FF28: (0x786307C6, 0x78630020),
          0x2025C: (0x41DE0010, 0x48000010)}        # a check that a page is at its old address, 0xfffffffffffff000
 # The ring of drawing data for VU1. The original also maps it at 0x90000000; here it is at 0x89000000 only.
 FIXES.update({0x1F9DC: (0x64639000, 0x64638900), 0x1252B0: (0x65299000, 0x65298900), 0x125744: (0x67DE9000, 0x67DE8900)})
+# Generated code asks for the time here, with its own value in r1, so the stub cannot put a frame there: mftb r15 instead.
+FIXES.update({0x1232F4: (0x3960000C, 0x7DEC42E6), 0x1232F8: (0x44000002, 0x60000000)})
 # The video decoder has no SPU yet. The emulator waits for its answer to each command (compare, bne to the load before it);
 # without the branch every command counts as done at once. Videos show nothing, the rest goes on.
 FIXES.update({a: (0x409EFFF8, 0x60000000) for a in (

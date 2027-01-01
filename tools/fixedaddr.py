@@ -103,6 +103,13 @@ def target(at, w):
     return off if w & 2 else at + off
 
 
+# Generated code jumps to these as well, but they do not show it: they save r1 too late to be seen, or never.
+ENTERED = {0x187500, 0x1875A0, 0x1232F0}
+# The recompilers of VU0 and VIF hand out the addresses of these. Neither r2 nor r12 is certain there, so they set r12
+# themselves. That is right for every caller: C code may lose r12, and in generated code it has this value anyway.
+UNCERTAIN = {0x186AC0, 0x186B10, 0x186B60, 0x186B70, 0x186E64, 0x186FAC}
+
+
 class Code:
     def __init__(self, segs, words=None, opd=None):
         self.read = h.reader(segs)
@@ -131,6 +138,8 @@ class Code:
     def generated(self, va):
         """True if code at va starts with the registers of generated code: it saves r2 or r1 at a fixed address, or
         loads its own stack or TOC."""
+        if va in ENTERED:
+            return True
         for i in range(24):
             if not START <= va + i * 4 < END:
                 return False
@@ -207,7 +216,7 @@ class Code:
             self.fresh = []
             owner = self.opd[max(bisect.bisect_right(self.opd, start) - 1, 0)]
             gen = self.generated(start) or self.generated(owner)
-            self.flow(start, (not gen, gen))
+            self.flow(start, (not gen and start not in UNCERTAIN, gen))
             guessed.update(self.fresh)
         return sites, guessed
 
