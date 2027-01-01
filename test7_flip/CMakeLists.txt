@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(test7_flip C)
+include(ps3-self)
+add_executable(test7 source/main.c)
+set_target_properties(test7 PROPERTIES C_STANDARD 11)
+target_compile_options(test7 PRIVATE -O2 -Wall)
+target_link_libraries(test7 PRIVATE rsx gcm_sys io sysutil sysmodule sysfs rt lv2)

@@ -34,6 +34,25 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
   `docs/AUTOMATION.md`, `docs/SERVO_POWER_BUTTON.md` and `pico-servo/README.md`. Never print the configuration of
   `ps3_power_manager.py`.
 
+## Speed
+The user wants short test cycles: "improve times without downgrading quality". These are the user's rules.
+- **No power cycle and no restart between runs.** Use them only when the console is really frozen. A program must leave
+  the console in order: stop the SPUs, close the audio port, give the graphics mappings back, close the context. When
+  the XMB does not return after a run, find the cause first (`port.cut` ends the set-up before a given step).
+- **Reload in place.** `local/go.sh` uploads a build while the old one still runs and drops a command file. The port then
+  shuts down and executes its new version, without the XMB and webMAN. The cycle takes about 6 seconds.
+  `/dev_hdd0/tmp/port.cmd`: `r` reload, `q` quit, `R` and `Q` save the dumps first.
+- **Change settings with files, not with builds**: disc image, run time, last stage, cut point (`USRDIR/port.*`).
+- **Never wait idle.** While the console boots, a build runs or a recording is made, do the next independent piece of
+  work: read code, prepare the next test, write the notes.
+- **No fixed sleeps.** Poll for the state you wait for and go on at once. Do not repeat a check that has just passed.
+- **Look live before dumping.** One log line with the values in question every 2 seconds answers most questions. Dumps are
+  40 MB.
+- Run independent commands in parallel and put several questions into one run.
+- Keep the plug off for 30 seconds when a power cycle is needed. Less is not proven to work.
+- Do not ask for permission to start, reload or stop the port, and keep going until there is something for the user to
+  test.
+
 ## Running something on the console
 1. Take a screen grab with `ps3_auto.py grab`. `ps3_auto.py state` reports `xmb=True` even while a dialog covers
    the XMB. Close "The system was not turned off properly" with Back: `http://<console>/pad.ps3?circle`.
@@ -44,7 +63,7 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
    name ends in error `80029533` at launch. RPCS3 does not check this.
 4. Copy the app to `/dev_hdd0/game/<ID>/` over FTP and confirm that `USRDIR/EBOOT.BIN` is there. With an unknown
    ID, webMAN clicks an XMB item instead, which can start the disc in the drive.
-5. Open `http://<console>/play.ps3?<ID>`, read the app's log over FTP, and grab the screen again to confirm the
+5. The first start goes through webMAN, later ones through the reload described above. Open `http://<console>/play.ps3?<ID>`, read the app's log over FTP, and grab the screen again to confirm the
    XMB is back.
 6. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`. Run `recover` and
    `restart` without a time limit: stopped halfway, they leave the plug off.

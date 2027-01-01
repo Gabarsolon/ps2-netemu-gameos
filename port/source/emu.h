@@ -87,11 +87,15 @@ s32 map_local_store(u32 context, u32 io, u32 address, u32 size, u64 flags);
 s32 graphics_attribute(u32 what, u64 a, u64 b, u64 c, u64 d);
 void graphics_connect(void);
 u32 graphics_driver_page(void);
+u32 graphics_control(void);
+s32 graphics_map_once(u32 io, u32 address, u32 size);
+void graphics_unmap_once(u32 io, u32 size);
 u32 context_number(void);
 void audio_start(void);                                     /* audio.c */
 void pads_start(void);                                      /* pads.c */
 void display_start(void);                                   /* display.c */
 void display_mode_changed(void);
+void display_prepare(u32 room);                             /* 1 MiB that nothing uses yet */
 u32 display_flip(u32 to, u32 offset);
 void display_save(void);
 #endif

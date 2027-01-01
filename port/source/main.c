@@ -100,14 +100,20 @@ void dump_spus(void)
 
 #ifdef CONSOLE
 /* The graphics chip must let go of the local stores before the SPUs go back to GameOS. */
+#define COMMAND_FILE "/dev_hdd0/tmp/port.cmd"
+#define PROGRAM "/dev_hdd0/game/TESTHIM01/USRDIR/PORT.SELF"
+static volatile u32 again, quick;
+
 static void clean_up(void)
 {
     for (u32 n = 0; n < RAW_SPUS && n < spus; n++)
         for (u32 class = 0; class <= 2; class++) {
             lv2syscall3(151, n, class, 0);                                  /* interrupt mask: none */
         }
-    sound_state();
-    display_save();
+    if (!quick) {
+        sound_state();
+        display_save();
+    }
     shutting_down = 1;
     LOG("threads stop\n");
     sound_stop();
@@ -141,15 +147,32 @@ static void end_of_trial(void *unused)
         for (char *c = text; *c >= '0' && *c <= '9'; c++)
             seconds = seconds * 10 + (*c - '0');
     }
-    if (seconds == 999)
-        sysThreadExit(0);
-    sleep_us((seconds ? seconds : 20) * 1000000);
-    if (pause_wanted)
+    if (!seconds)
+        seconds = 20;
+    /* A command from the PC (a file) ends the run early: "r" starts the program again, with whatever has been uploaded since,
+     * "q" goes back to the XMB. An upper case letter saves the dumps first. */
+    char command = 0;
+    for (u32 quarter = 0; !command && (seconds == 999 || quarter < seconds * 4); quarter++) {
+        sleep_us(250000);
+        if (!sysLv2FsOpen(COMMAND_FILE, SYS_O_RDONLY, &file, 0, NULL, 0)) {
+            got = 0;
+            sysLv2FsRead(file, text, 1, &got);
+            sysLv2FsClose(file);
+            if (got)
+                command = text[0], sysLv2FsUnlink(COMMAND_FILE);
+        }
+    }
+    again = (command | 0x20) == 'r';
+    if (command >= 'a')
+        quick = 1;
+    if (!quick && pause_wanted)
         sleep_us(30000000);
     log_pause = 0;
-    sample_cpu();
-    dump_spus();
-    leave("the trial time is over");
+    if (!quick) {
+        sample_cpu();
+        dump_spus();
+    }
+    leave(command ? "the PC asks for it" : "the trial time is over");
 }
 #endif
 
@@ -161,6 +184,8 @@ void leave(const char *why)
     LOG("port stopped: %s\n", why);
 #ifdef CONSOLE
     clean_up();
+    if (again)
+        sysProcessExitSpawn2(PROGRAM, NULL, NULL, 0, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_64K);
 #endif
     lv2syscall1(22, 1);
     for (;;)
@@ -317,6 +342,9 @@ static void set_up(void)
     STEP(0x205F4, -1, value(0x9316C0), value(0x9316D8), 0);
     STEP(0x20708, 0, 0, 0, 0);
     graphics_connect();
+#ifdef CONSOLE
+    display_prepare(GS_BASE);
+#endif
     STEP(0x19080, 0, 0, 0, 0);
     (void)map_of_spu;
     STEP(0x1D7E8, 0, 0, 0, 0);
@@ -468,7 +496,15 @@ int main(void)
     /* Not truncated: a crash loses a file whose size has just changed. local/console_port.sh uploads a blank one. */
     if (sysLv2FsOpen("/dev_hdd0/tmp/port.log", SYS_O_WRONLY | SYS_O_CREAT, &out, 0666, NULL, 0))
         return 1;
-    LOG("port starts\n");
+    static char blank[0x4000];
+    u64 size = 0, done;
+    memset(blank, '\n', sizeof blank);      /* what an earlier run has left, without a change of the size */
+    sysLv2FsLSeek64(out, 0, 2, &size);
+    sysLv2FsLSeek64(out, 0, 0, &done);
+    for (u64 i = 0; i < size; i += sizeof blank)
+        sysLv2FsWrite(out, blank, size - i < sizeof blank ? size - i : sizeof blank, &done);
+    sysLv2FsLSeek64(out, 0, 0, &done);
+    LOG("port starts at %llx\n", (unsigned long long)__builtin_ppc_get_timebase());
     read_last_stage();
     read_disc_path();
     stage(0);

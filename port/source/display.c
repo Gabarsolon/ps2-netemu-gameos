@@ -4,6 +4,7 @@
 #include <sys/file.h>
 #include <sys/lv2_syscall.h>
 #include <sys/thread.h>
+#include <sysutil/sysutil.h>
 #include <sysutil/video.h>
 #include "emu.h"
 
@@ -26,9 +27,13 @@ void display_mode_changed(void)
 
 static s32 configure(u32 width, u32 height)
 {
+    static u32 now;
     videoState state;
     videoConfiguration config;
     u32 best = height == 480 ? VIDEO_RESOLUTION_480 : height == 576 ? VIDEO_RESOLUTION_576 : VIDEO_RESOLUTION_720;
+    if (best == now)                                        /* setting it again would blank the TV for a second */
+        return 0;
+    now = best;
     s32 r = videoGetState(0, 0, &state);
     LOG("  TV: state %x, %u, resolution %x aspect %x rates %x\n", (unsigned)r, state.state, state.displayMode.resolution,
         state.displayMode.aspect, state.displayMode.refreshRates);
@@ -46,15 +51,46 @@ static s32 configure(u32 width, u32 height)
     return r;
 }
 
+/* A program's pictures stay black until it has once gone through cellGcmSetFlip's handshake: queue a picture, clear the
+ * driver's label 0x30, and wait in the graphics queue until the system (most likely the XMB) has set it again. After that the
+ * short form below is enough. All of this is measured with test7_flip. The emulator has its own queue and labels, so this runs
+ * before it starts, in a queue of its own: 1 MiB at "room", which the chip sees at 0 meanwhile. */
+void display_prepare(u32 room)
+{
+    volatile u32 *queue = (volatile u32 *)(uintptr_t)room, *control = (volatile u32 *)(uintptr_t)(graphics_control() + 0x40);
+    u32 at = 0x1000 / 4, mark = (context_number() ^ 0x55555555u) << 8;
+    configure(1280, 720);
+    for (u32 i = 0; i < PICTURES_HELD * NEXT; i += 4)
+        U32(0xC0000000 + FIRST + i) = 0;
+    if (graphics_map_once(0, room, 0x100000) || graphics_attribute(1, 0x1000, 0x1000, 0, 0))
+        return;
+    for (u32 n = 0; n < 12; n++) {
+        const u32 words[] = {0x40000, 0x31337000, 0x4E000, 0xCAFEBABE, 0x4E944, n & 1,
+                             0x40060, 0x56616661, 0x40064, 0x30, 0x4006C, 0, 0x40064, 0x30, 0x40068, 1, 0x40060, 0x66616661,
+                             0x4E924, 0x80000000u | mark | (n & 1)};
+        for (u32 i = 0; i < sizeof words / 4; i++)
+            queue[at++] = words[i];
+        __asm__ volatile("sync");
+        control[0] = at * 4;
+        cellSysutilCheckCallback();
+        for (u32 ms = 0; ms < 100 && control[1] != at * 4; ms++)
+            sleep_us(1000);
+        sleep_us(34000);
+    }
+    LOG("  TV handshake: put %x, get %x, output %x\n", (unsigned)control[0], (unsigned)control[1], (unsigned)U32(HEAD(1) + 8));
+    graphics_unmap_once(0, 0x100000);
+    memset((void *)(uintptr_t)room, 0, 0x100000);
+}
+
 /* The graphics commands that show a picture. The emulator's own version (0x115f00) gives the driver an address for both
  * outputs. GameOS accepts that, but the TV stays black (measured): like Sony's library, a program has to queue one of its
  * registered pictures and then ask for it by number, context included, on output 1. Returns the end of the commands. */
 u32 display_flip(u32 to, u32 offset)
 {
     u32 picture = (offset - FIRST) / NEXT;
-    const u32 commands[6] = {0x4E000, 0xCAFEBABE, 0x4E944, picture,
-                             0x4E924, 0x80000000u | (context_number() ^ 0x55555555u) << 8 | picture};
-    for (u32 i = 0; i < 6; i++)
+    const u32 commands[] = {0x4E000, 0xCAFEBABE, 0x4E944, picture,
+                            0x4E924, 0x80000000u | (context_number() ^ 0x55555555u) << 8 | picture};
+    for (u32 i = 0; i < sizeof commands / 4; i++)
         U32(to + i * 4) = commands[i];
     return to + sizeof commands;
 }
@@ -72,6 +108,12 @@ static void tell(u32 flips, u32 blanks)
         (unsigned long long)U64(gs + 0x178), (unsigned long long)U64(0x305F2A8 + 0x10060),
         (unsigned long long)U64(0x305F2A8 + 0x10070), (unsigned long long)U64(0x305F2A8 + 0x100B0),
         (unsigned)U32(0x305F2A8 + 0x10058), (unsigned)requests);
+    /* the PS2's picture at 0, the finished one that the sound and picture program makes, the TV's first one, and the request */
+    LOG("    [output: %08x, label %x]\n", (unsigned)U32(HEAD(1) + 8), (unsigned)U32(0xA0000030));
+    LOG("    [pixels: PS2 %x %x, finished %x %x %x, TV %x %x, request %x mode %x size %x %x]\n", (unsigned)U32(0xB4000000), (unsigned)U32(0xB4080000),
+        (unsigned)U32(0xB5000000 + 100 * 0x1400 + 800), (unsigned)U32(0xB5000000 + 288 * 0x1400 + 800), (unsigned)U32(0xB5000000 + 289 * 0x1400 + 800),
+        (unsigned)U32(0xC0000000 + FIRST + 100 * PITCH + 2560), (unsigned)U32(0xC0000000 + FIRST + 360 * PITCH + 2560),
+        (unsigned)U32(SPU_SHADOW + 0x1A100), (unsigned)U32(SPU_SHADOW + 0x1A1C0), (unsigned)U32(SPU_SHADOW + 0x1A120), (unsigned)U32(SPU_SHADOW + 0x1A124));
 }
 
 static void display_thread(void *unused)
@@ -83,6 +125,10 @@ static void display_thread(void *unused)
         if (wanted != done && U32(SCREEN + 0x10)) {
             done = wanted;
             configure(U32(SCREEN + 0x10), U32(SCREEN + 0x14));
+            for (u32 i = 0; i < PICTURES_HELD; i++)         /* test help: a bar beside the PS2's picture */
+                for (u32 y = 0; y < 720; y++)
+                    for (u32 x = 0; x < 100; x++)
+                        U32(0xC0000000 + FIRST + i * NEXT + y * PITCH + x * 4) = 0xFF8000;
         }
         int flipped = 0, blanked = 0;
         for (u32 n = 0; n < 2; n++) {

@@ -29,10 +29,13 @@ static s32 context_allocate(void)
 }
 
 /* The chip must have nothing left to do, or closing its context can freeze the console. */
+static u64 device;
 static void wait_idle(void)
 {
     u32 still = 0, ms = 0;
     for (u32 old = 0; still < 200 && ms < 3000; ms += 10) {
+        if (ms > 500)
+            U32((u32)device + 0x30) = 1;    /* lets a flip through that waits for the kernel, see display_flip */
         u32 put = U32((u32)control + 0x40), get = U32((u32)control + 0x44);
         still = get == put && get == old ? still + 10 : 0;
         old = get;
@@ -72,7 +75,7 @@ s32 graphics_close(void)
 /* Must run while exactly one 256 MiB address range is meant for it: see map_memory. */
 void graphics_open(void)
 {
-    u64 device = 0, more = 0;
+    u64 more = 0;
     s32 r = device_map(&device, &more);
     LOG("graphics device: %x at %x\n", (unsigned)r, (unsigned)device);
     r = video_allocate(0xF800000);
@@ -97,6 +100,11 @@ static void set_high_half(u32 at, u64 address)
 u32 context_number(void)
 {
     return context;
+}
+
+u32 graphics_control(void)
+{
+    return (u32)control;
 }
 
 u32 graphics_driver_page(void)
@@ -132,6 +140,14 @@ s32 graphics_attribute(u32 what, u64 a, u64 b, u64 c, u64 d)
 }
 
 static s32 map(u32 io, u32 address, u32 size, u64 flags) { lv2syscall5(672, context, io, address, size, flags); return (s32)p1; }
+s32 graphics_map_once(u32 io, u32 address, u32 size)
+{
+    s32 r = map(io, address, size, 0xE000000000000800ull);
+    if (r)
+        LOG("  graphics cannot see %x: %x\n", (unsigned)address, (unsigned)r);
+    return r;
+}
+void graphics_unmap_once(u32 io, u32 size) { lv2syscall3(673, context, io, size); }
 s32 graphics_map(u32 io, u32 address, u32 size, u64 flags)
 {
     s32 r;
