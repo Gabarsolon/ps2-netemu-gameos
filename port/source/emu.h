@@ -62,6 +62,8 @@ s32 graphics_close(void);
 void sleep_us(u32 us);
 void dump_spus(void);
 void dump_stacks(void);
+void sample_cpu(void);
+void stop_fault_reports(void);
 void graphics_watch(void);
 s32 graphics_map(u32 io, u32 address, u32 size, u64 flags);
 s32 with_small_pages(s32 (*open)(void));                        /* kernel.c, console only */

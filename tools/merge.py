@@ -15,7 +15,8 @@ PAGE = 0x10000
 # address, size, flags of memory that starts as zeros. A segment needs some bytes in the file.
 AREAS = ((0x04000000, 0x2000000, DATA), (0x10000000, 0x2000000, CODE), (0x13C00000, 0x400000, DATA),
          (0x18000000, 0x400000, CODE), (0x1C000000, 0x400000, DATA),
-         (0x0E000000, 0x400000, DATA))                      # heaps of the emulator's own menu
+         (0x0E000000, 0x400000, DATA),                      # heaps of the emulator's own menu
+         (0x00800000, 0x20000, DATA))                       # stack for the handlers of hardware registers, top 0x810000
 
 
 def headers(blob):

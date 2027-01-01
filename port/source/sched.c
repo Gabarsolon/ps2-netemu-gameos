@@ -11,6 +11,8 @@
 #include <sys/interrupt.h>
 #include <ppu-asm.h>
 #include <sys/file.h>
+#include <string.h>
+#include <sys/event_queue.h>
 #include "emu.h"
 
 extern void task_switch(u64 *save_sp, u64 new_sp);
@@ -24,7 +26,7 @@ extern void emu_leave(u64 sp) __attribute__((noreturn));
 /* --- contexts: who is executing. Known by the stack, because the emulator changes every register. --- */
 #define STACK 0x10000
 #define CPU_STACK 0x40000
-enum { TASKS = 8, HANDLERS = 16 };
+enum { TASKS = 8, HANDLERS = 16, FAULT_HANDLER = HANDLERS - 1 };
 struct context {
     int ee;                     /* interrupts on */
     int depth;                  /* inside an interrupt handler */
@@ -63,13 +65,14 @@ static int inside(const void *p, const void *area, u32 size) { return PTR(p) - P
 static struct context *context_of(const void *sp, int *thread)
 {
     *thread = 0;
-    if (inside(sp, cpu_stack, sizeof cpu_stack)) {
+    if (inside(sp, cpu_stack, sizeof cpu_stack) ||           /* 0x800000: stack of the handlers for hardware registers */
+        inside(sp, (void *)0x800000, 0x10000)) {
         *thread = 1;
         return &cpu;
     }
     if (inside(sp, handler_stack, sizeof handler_stack)) {
         u32 n = (u32)((PTR(sp) - PTR(handler_stack)) / STACK);
-        *thread = n == 0;                                   /* handler 0 is the main CPU's timer */
+        *thread = n == 0 || n == FAULT_HANDLER;             /* handler 0 is the main CPU's timer */
         return &in_handler[n];
     }
     return current ? &current->context : &boot;
@@ -386,6 +389,7 @@ static void timer_thread(void *arg)
     }
 }
 
+static sys_ppu_thread_t cpu_id;
 static u64 cpu_native_sp;
 __attribute__((used, noinline)) void cpu_body(void)
 {
@@ -403,8 +407,144 @@ static void cpu_thread(void *arg)
 {
     (void)arg;
     port_state[2] = port_state[1];
+    sysThreadGetId(&cpu_id);
     task_switch(&cpu_native_sp, new_stack(cpu_stack, CPU_STACK, cpu_body));
     sysThreadExit(0);
+}
+
+/* Generated code finds out that an address is a hardware register by a memory fault. The emulator's function at 0x2efcc then
+ * replaces the instruction by a call to a handler, and the thread repeats it. */
+#define FAULT_PARK_US 300                                   /* see fault_thread */
+static struct { u32 pc; u64 address; } fault;
+__attribute__((used, noinline)) void fault_stack(void)
+{
+    struct context *c = &in_handler[FAULT_HANDLER];
+    u64 args[9] = {fault.pc, fault.address}, unused;
+    args[8] = PTR(&c->leave_sp);
+    emu_call(0x2EFCC, args);
+    task_switch(&unused, native_sp[FAULT_HANDLER]);
+}
+
+static s32 fault_context(u32 thread, void *to) { lv2syscall2(58, thread, PTR(to)); return (s32)p1; }
+static s32 resume(u32 thread) { lv2syscall1(57, thread); return (s32)p1; }
+
+static void log_registers(const u64 *r)
+{
+    for (u32 i = 0; i < 32; i += 8)
+        LOG("  r%u: %llx %llx %llx %llx %llx %llx %llx %llx\n", (unsigned)i, (unsigned long long)r[i], (unsigned long long)r[i + 1],
+            (unsigned long long)r[i + 2], (unsigned long long)r[i + 3], (unsigned long long)r[i + 4], (unsigned long long)r[i + 5],
+            (unsigned long long)r[i + 6], (unsigned long long)r[i + 7]);
+}
+
+/* Test help for the end of a run: where is the PS2's main CPU? Every branch in the generated code becomes a load from PS2
+ * address 0, which is no longer mapped by then. The fault report has the registers. */
+static volatile u32 sampling;
+static void save(const char *name, u32 from, u32 size)
+{
+    s32 file;
+    u64 done;
+    if (!sysLv2FsOpen(name, SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0)) {
+        sysLv2FsWrite(file, (void *)(uintptr_t)from, size, &done);
+        sysLv2FsClose(file);
+    }
+}
+
+static s32 unmap(u32 at) { u32 block; lv2syscall2(335, at, PTR(&block)); return (s32)p1; }
+void sample_cpu(void)
+{
+    static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};
+    save("/dev_hdd0/tmp/port_code.bin", code[0].from, code[0].size);
+    save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);
+    save("/dev_hdd0/tmp/port_state.bin", 0x748000, 0x10000);
+    save("/dev_hdd0/tmp/port_stack.bin", 0x800000, 0x10000);
+    s32 gone = unmap(EE_BASE);
+    sampling = 1;
+    for (u32 i = 0; i < 2; i++)
+        for (u32 a = code[i].from; a < code[i].from + code[i].size; a += 4) {
+            u32 w = U32(a), op = w >> 26;
+            if (op == 18 || op == 16 || (op == 19 && (w & 0x7FE) == 0x420)) {
+                U32(a) = 0x7C20002E;                        /* lwzx r1,0,r0 */
+                __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0; isync" : : "r"(a));
+            }
+        }
+    for (u32 i = 0; i < 100 && sampling; i++)
+        sleep_us(1000);
+    if (sampling)
+        LOG("the main CPU is not in generated code, unmap %x\n", (unsigned)gone);
+}
+
+static void fault_thread(void *arg)
+{
+    sys_event_queue_t queue = (u32)PTR(arg);
+    sys_event_t e;
+    struct { u64 r[32]; u32 cr, unused; u64 xer, lr, ctr, pc; } at;
+    for (;;) {
+        if (sysEventQueueReceive(queue, &e, 0))
+            sysThreadExit(0);
+        /* GameOS sends the event before it has parked the thread, and resuming a thread that is not parked is a kernel
+         * panic (if it was preempted in between). So this thread has the lowest priority, and waits. */
+        lv2syscall1(141, FAULT_PARK_US);
+        u32 address = (u32)e.data_1, thread = (u32)e.data_2, ps2 = address - EE_BASE;
+        s32 r = fault_context(thread, &at);
+        u32 pc = (u32)at.pc;
+        if (ps2 >= 0x20000000u && ps2 < 0x40000000u)        /* the window drops the top bit of 0xa0000000..0xbfffffff */
+            ps2 |= 0x80000000u;
+        if (sampling) {
+            LOG("main CPU at %x, EE program %x, lr %x, ctr %x, cr %x\n", (unsigned)pc, (unsigned)at.r[14], (unsigned)at.lr,
+                (unsigned)at.ctr, (unsigned)at.cr);
+            log_registers(at.r);
+            sampling = 0;
+            sysThreadExit(0);
+        }
+        if (r || thread != (u32)cpu_id || pc < 0x10000000u || pc >= 0x13000000u) {
+            LOG("memory fault at %x for address %x (PS2 %x), thread %x, context %x, lr %x\n", (unsigned)pc, (unsigned)address,
+                (unsigned)ps2, (unsigned)thread, (unsigned)r, (unsigned)at.lr);
+            log_registers(at.r);
+            leave("memory fault");
+        }
+        int lock = cpu.ee;                                  /* else the parked thread has it */
+        u32 before = U32(pc);
+        if (lock)
+            sysMutexLock(interrupts_off[1], 0);
+        fault.pc = pc;
+        fault.address = 2ULL << 32 | ps2;
+        in_handler[FAULT_HANDLER].depth = 1;
+        in_handler[FAULT_HANDLER].ee = 0;
+        task_switch(&native_sp[FAULT_HANDLER], new_stack(handler_stack[FAULT_HANDLER], STACK, fault_stack));
+        in_handler[FAULT_HANDLER].depth = 0;
+        if (lock)
+            sysMutexUnlock(interrupts_off[1]);
+        if (running[FAULT_HANDLER]++ < 100)
+            LOG("  register %x used at %x: %08x becomes %08x\n", (unsigned)ps2, (unsigned)pc, (unsigned)before, (unsigned)U32(pc));
+        if ((r = resume(thread)) != 0) {
+            LOG("resume: %x\n", (unsigned)r);
+            leave("memory fault");
+        }
+    }
+}
+
+static sys_event_queue_t fault_queue;
+void stop_fault_reports(void)
+{
+    LOG("fault reports end: %x\n", (unsigned)sysEventQueueDestroy(fault_queue, 1));
+    sleep_us(20000);
+}
+
+static void report_faults(void)
+{
+    sys_event_queue_t queue;
+    sys_event_queue_attr_t attr;
+    sys_ppu_thread_t thread;
+    attr = (sys_event_queue_attr_t){.attr_protocol = SYS_EVENT_QUEUE_PRIO, .type = SYS_EVENT_QUEUE_PPU, .name = "faults"};
+    s32 a = sysEventQueueCreate(&queue, &attr, SYS_EVENT_QUEUE_KEY_LOCAL, 16);
+    fault_queue = queue;
+    lv2syscall2(327, EE_BASE, queue);
+    s32 b = (s32)p1;
+    s32 c = sysThreadCreate(&thread, fault_thread, (void *)(uintptr_t)queue, 3000, 0x4000, 0, (char *)"memory faults");
+    if (a || b || c) {
+        LOG("fault reports: %x %x %x\n", (unsigned)a, (unsigned)b, (unsigned)c);
+        leave("no fault reports");
+    }
 }
 
 /* The display's interrupt (0x4c94c in the emulator): a counter and an event for every picture, and for every flip done. */
@@ -597,6 +737,7 @@ void run_emulator(void)
         task[i].sp = new_stack(task_stack[i], STACK, task_body);
     handlers = 1;
     connect_interrupts();
+    report_faults();
 #ifdef TRAP_AT                                              /* test help for RPCS3: who comes here, and with what registers */
     U32(TRAP_AT) = 0x7FE00008;
 #endif

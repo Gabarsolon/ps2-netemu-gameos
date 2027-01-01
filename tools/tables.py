@@ -28,6 +28,28 @@ BUILT = {0x182ACC: (LIS | 9 << 21, OLD, NEW), 0x182B04: (LIS | 9 << 21, OLD + RO
          0x182430: (ADDIS | 20 << 21 | 22 << 16, OLD, NEW)}
 
 
+def call(va, to):
+    return 18 << 26 | to - va & 0x3FFFFFC | 1
+
+
+# The recompiler emits the same lookup for a jump through a register:  ld rX,base ; rlwimi rX,rPC,0,4,29 ; lwzx rX,0,rX
+# It now emits  rlwinm rX,rPC,0,4,29 ; addis rX,rX,base ; lwzx rX,0,rX.  Each emitter takes the operands in r3 to r7.
+LD, RLWIMI, RLWINM, EMIT_ADDIS, NOP = 0x1B7080, 0x1DDA40, 0x1DD8B0, 0x1C6EAC, 0x60000000
+PC_REGISTER = 0x80953A54                                                    # lwz r4,0x3a54(r21)
+EMITTED = {
+    0x17D63C: (0xA222B266, 0x38E0001D),                                     # lhz r17,low half of the address  ->  li r7,29
+    0x17D644: (0x7E250734, PC_REGISTER),                                    # extsh r5,r17
+    0x17D64C: (0x38800000, 0x38A00000),                                     # li r4,0  ->  li r5,0
+    0x17D650: (0x38C000D3, 0x38C00004),                                     # li r6,0xd3  ->  li r6,4
+    0x17D654: (call(0x17D654, LD), call(0x17D654, RLWINM)),
+    0x17D65C: (0x38E0001D, NOP),
+    0x17D660: (PC_REGISTER, 0x7FE4FB78),                                    # ->  mr r4,r31
+    0x17D664: (0x38A00000, 0x38A00000 | NEW >> 16),
+    0x17D668: (0x38C00004, NOP),
+    0x17D670: (call(0x17D670, RLWIMI), call(0x17D670, EMIT_ADDIS)),
+}
+
+
 def is_base(va, w, reg):
     """Loads the variable that holds the base, through r2 or r12?"""
     base = {2: 0x751280, 12: f.BASE}.get(w >> 16 & 31)
@@ -78,6 +100,9 @@ def main():
         new[va] = w | to >> 16
     merges = [va for va in CODE if word(va) & 0xFC00FFFF == 20 << 26 | 4 << 6 | 29 << 1]
     assert len(merges) == 11
+    for va, (old, to) in EMITTED.items():
+        assert word(va) == old, hex(va)
+        new[va] = to
     spans = []
     for at in merges:
         reg, pc = word(at) >> 16 & 31, word(at) >> 21 & 31

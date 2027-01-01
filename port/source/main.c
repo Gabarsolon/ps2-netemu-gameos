@@ -91,6 +91,7 @@ void dump_spus(void)
 /* The graphics chip must let go of the local stores before the SPUs go back to GameOS. */
 static void clean_up(void)
 {
+    stop_fault_reports();
     LOG("graphics: %x\n", (unsigned)graphics_close());
     for (u32 n = 0; n < spus; n++) {
         lv2syscall1(161, n);
@@ -107,6 +108,7 @@ static void end_of_trial(void *unused)
     if (pause_wanted)
         sleep_us(30000000);
     log_pause = 0;
+    sample_cpu();
     dump_spus();
     leave("the trial time is over");
 }
@@ -139,6 +141,10 @@ u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d)
 /* --- memory --- */
 #define PAGE_64K 0x200
 #define PAGE_1M 0x400
+/* Call 327 (report faults to a queue, see sched.c) accepts a range that SPUs can use only with 0x10000, which needs the access
+ * rights in the low digit. Leaving the SPUs out (0x20c) and giving them a second view
+ * elsewhere did not work: the IOP program never got its first instructions. The reason is not known. */
+#define REPORT_FAULTS 0x1000F
 #define PPU_SPU 0
 static s32 reserve(u32 size, u32 page, u32 *a) { lv2syscall4(330, size, page, 0x10000000, PTR(a)); return (s32)p1; }
 static s32 shm_create(u32 size, u32 page, u32 *id) { lv2syscall4(332, 0xFFFF000000000000ULL, size, page, PTR(id)); return (s32)p1; }
@@ -178,7 +184,7 @@ static void map_memory(void)
     s32 r;
     /* The graphics context takes a free 256 MiB range for itself. The PS2 window has one it does not need, at
      * 0xa0000000, and the order of these three steps leaves exactly that one. */
-    window(0x60000000u, PAGE_64K, EE_BASE);
+    window(0x60000000u, PAGE_64K | REPORT_FAULTS, EE_BASE);
     graphics_open();
     window(0x10000000u, PAGE_1M, 0xB0000000u);
     for (u32 i = 0; i < BLOCKS; i++)
