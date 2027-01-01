@@ -18,6 +18,7 @@ save area per program is enough.
 - A range whose new place is not decided yet, or that a program should not use, gives an address at 0xf0000000. A process
   has nothing there, so a transfer to it stops with an error. `LATER` lists the ones the start function has to fill in.
 """
+import os
 import random
 import struct
 import sys
@@ -65,6 +66,9 @@ PROGRAMS = {
 # The I/O program also reaches EE memory, as 0x2_00000000. These writes need a third table.
 IOP_EE = (0x3A654, 0x3A6C4, 0x3A6EC)
 IOP_EE_TABLE = {0: EE, 1: EE + 0x10000000}
+# The device side of the I/O channels 3 (disc), 8 (hard disk), 11 and 12 (pads, memory cards). The main CPU hands these
+# buffers over (0x11e6dc), and they are addresses of this process already.
+IOP_BUFFERS = (0x34D4C, 0x3504C, 0x3510C, 0x38834, 0x388B4)
 # spu_spu2 builds sound buffer addresses at 0xe0000000, where the SPUs are now. It gets 0xf0000000 instead.
 SOUND_BASE = (0x92A0, 0x9598)
 LIST_BASE = {0x178DC: 0x35520, 0x178E4: 0x35530}            # stqr of a list base -> where it is stored
@@ -173,6 +177,9 @@ class Image:
             self.save = self.at
             self.at += 32
         for a in writes:
+            if self.name == 'iop' and a in IOP_BUFFERS:
+                self.at += 48                               # the port knows where the tables of the later programs are
+                continue
             if a not in p.lists and p.spare:
                 self.short_stub(a, main, routine)
             elif a not in p.lists:
@@ -286,6 +293,36 @@ def check(image, rng):
     return runs
 
 
+TRACE_RING, TRACE_INDEX = 0x3F400, 0x3F800                  # 32 addresses, then 32 places behind the branch; index
+
+
+def trace(image):
+    """Test help (TRACE_IOP=1): the I/O program remembers its last 32 transfer addresses. Each stub's channel write becomes
+    a call of one routine, which uses the stub's two saved registers."""
+    start, end = image.at, len(image.d)
+    def d_form(op, t, a, imm):
+        return op << 24 | (imm & 0x3FF) << 14 | a << 7 | t
+    calls = [a for a in range(image.p.stubs, start, 4) if image.word(a) & 0xFFFFFF80 == 0x10D << 21 | 18 << 7]
+    groups = {}
+    for c in calls:
+        b = image.word(c) & 127
+        a = image.word(c + 4) & 127                         # the first reload is register a
+        groups.setdefault((a, b), []).append(c)
+    at = image.p.size                                       # between the program and the stubs
+    for (a, b), places in groups.items():
+        code = [(0x041, a, TRACE_INDEX + 16), 0x10D << 21 | 18 << 7 | b, (0x061, a, TRACE_INDEX), d_form(0x1C, a, a, 16),
+                d_form(0x14, a, a, 0x1F0), (0x041, a, TRACE_INDEX), d_form(0x24, b, a, (TRACE_RING - 0x40000) >> 4),
+                (0x061, b, TRACE_INDEX + 16), d_form(0x24, b, a, (TRACE_RING + 0x200 - 0x40000) >> 4), 0x1A8 << 21 | b << 7]
+        if at + 4 * len(code) > image.p.stubs or any(image.d[at:at + 4 * len(code)]):
+            raise SystemExit('no room for the trace routines: %x %x' % (at, end))
+        for i, w in enumerate(code):
+            image.put(at + 4 * i, w if isinstance(w, int) else w[0] << 23 | (w[2] >> 2 & 0xFFFF) << 7 | w[1])
+        for c in places:
+            image.put(c, relative(0x066, a, c, at))
+        at += 4 * len(code)
+    print('       trace: %d transfers' % len(calls))
+
+
 def add_segment(elf, address, data):
     """Append a read-only data segment. The program headers move to the end of the file to make room for one more."""
     elf = bytearray(elf)
@@ -321,6 +358,8 @@ def main():
     for name, p in PROGRAMS.items():
         image = Image(name, read(p.start, p.size)).patch()
         runs = check(image, rng)
+        if name == 'iop' and os.environ.get('TRACE_IOP'):
+            trace(image)
         if len(image.d) == p.size:
             elf[place(p.start):place(p.start) + p.size] = image.d
             new = p.start

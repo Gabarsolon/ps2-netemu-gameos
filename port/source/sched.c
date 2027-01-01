@@ -325,6 +325,10 @@ static u64 new_stack(u8 *stack, u32 size, void (*code)(void))
     return sp;
 }
 
+#define REQUESTS 48
+static struct request { u32 op, address, value, pc; } request[REQUESTS];
+static u32 requests;
+
 static void interrupt_entry(void *arg)
 {
     u32 n = (u32)PTR(arg);
@@ -335,6 +339,13 @@ static void interrupt_entry(void *arg)
         LOG("  SPU %u stops: %x at %x, %08x %08x %08x %08x\n", (unsigned)plug - 1, (unsigned)U32(at + 0x44024),
             (unsigned)U32(at + 0x44034), (unsigned)U32(at + 0x2C090), (unsigned)U32(at + 0x2C094), (unsigned)U32(at + 0x2C098),
             (unsigned)U32(at + 0x2C09C));
+    if (!(plug - 1)) {                                      /* test help: the last ones, for the end of the run */
+        struct request *q = &request[requests++ % REQUESTS];
+        q->op = U32(at + 0x2C090);
+        q->address = U32(at + 0x2C094);
+        q->value = U32(at + 0x2C098);
+        q->pc = U32(at + 0x2C09C);
+    }
     running[n]++;
     task_switch(&native_sp[n], new_stack(handler_stack[n], STACK, on_handler_stack));
     sysInterruptThreadEOI();
@@ -492,6 +503,16 @@ void sample_cpu(void)
                 (unsigned)(object[7] >> 32), (unsigned long long)object[55], (unsigned long long)object[53], (unsigned long long)object[54]);
             log_registers(object + 19);
         }
+    for (u32 i = requests > REQUESTS ? requests - REQUESTS : 0; i < requests; i++) {
+        struct request *q = &request[i % REQUESTS];
+        LOG("  request %u: %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
+    }
+    for (u32 at = 0xb53a00; at < 0xb53a00 + 0x100; at += 32)
+        LOG("  drive registers: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
+            (unsigned)U32(at + 12), (unsigned)U32(at + 16), (unsigned)U32(at + 20), (unsigned)U32(at + 24), (unsigned)U32(at + 28));
+    for (u32 at = 0x2458208; at < 0x2458208 + 0x100; at += 32)
+        LOG("  drive: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
+            (unsigned)U32(at + 12), (unsigned)U32(at + 16), (unsigned)U32(at + 20), (unsigned)U32(at + 24), (unsigned)U32(at + 28));
     LOG("request of the IOP program: %08x %08x %08x %08x\n", (unsigned)U32(SPU_LS(0) + 0x2C090), (unsigned)U32(SPU_LS(0) + 0x2C094),
         (unsigned)U32(SPU_LS(0) + 0x2C098), (unsigned)U32(SPU_LS(0) + 0x2C09C));
     static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};
@@ -499,7 +520,9 @@ void sample_cpu(void)
     save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);
     save("/dev_hdd0/tmp/port_state.bin", 0x748000, 0x10000);
     save("/dev_hdd0/tmp/port_stack.bin", 0x800000, 0x10000);
-    save("/dev_hdd0/tmp/port_ram.bin", EE_BASE, 0x100000);
+    save("/dev_hdd0/tmp/port_ram.bin", EE_BASE, 0x280000);
+    save("/dev_hdd0/tmp/port_ram2.bin", EE_BASE + 0x1F80000, 0x80000);
+    save("/dev_hdd0/tmp/port_iop.bin", IOP_BASE, 0x200000);
     save("/dev_hdd0/tmp/port_timer.bin", PTR(handler_stack), STACK);
     LOG("timer stack at %x\n", (unsigned)PTR(handler_stack));
     s32 gone = unmap(EE_BASE);

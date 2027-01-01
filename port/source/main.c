@@ -69,6 +69,17 @@ void dump_spus(void)
             sleep_us(1000);
         LOG("SPU %u: status %x, then %x at %x, DMA queue %x, tags %x, mailbox %x\n", (unsigned)n, (unsigned)status,
             (unsigned)U32(at + 0x4024), (unsigned)U32(at + 0x4034), (unsigned)queue, (unsigned)tags, (unsigned)U32(at + 0x4014));
+        u64 errors = 0, interrupts = 0;
+        { lv2syscall3(154, n, 0, PTR(&errors)); }
+        { lv2syscall3(154, n, 2, PTR(&interrupts)); }
+        LOG("  errors %llx, interrupts %llx\n", (unsigned long long)errors, (unsigned long long)interrupts);
+        if (n == 0) {                       /* tools/spudma.py with TRACE_IOP=1: its last transfers, the newest last */
+            u32 last = U32(SPU_LS(0) + 0x3F800);
+            for (u32 i = 1; i <= 32; i++) {
+                u32 slot = SPU_LS(0) + 0x3F400 + ((last + 16 * i) & 0x1F0);
+                LOG("  transfer at %x: %08x\n", (unsigned)U32(slot + 0x200), (unsigned)U32(slot));
+            }
+        }
         snprintf(name, sizeof name, "/dev_hdd0/tmp/port_spu%u.bin", (unsigned)n);
         if (sysLv2FsOpen(name, SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0))
             continue;
