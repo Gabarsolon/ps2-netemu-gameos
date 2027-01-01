@@ -165,9 +165,10 @@ Still open:
 
 ## Video memory
 
-The emulator allocates `0xf800000` bytes. `ps1_netemu` asks for up to `0xf900000` as a process (`0x12030`), so this should fit.
+The emulator allocates `0xf800000` bytes. A process gets them (measured). `ps1_netemu` asks for up to `0xf900000` as a process (`0x12030`); that is
+video memory and depends on the SDK version, it does not show that `ps1_netemu` gets more main memory.
 
-## State of the port program (2027-01-01, RPCS3 only)
+## State of the port program (early 2027-01-01, RPCS3 only; for later results see "On the console")
 
 `port/` holds the start function and the GameOS side of all calls. `tools/kcalls.py` redirects the calls, `tools/merge.py`
 joins both programs. The whole set-up passes, five SPU programs run, and the emulator's menu task sends its first graphics
@@ -218,9 +219,35 @@ Two ways:
   normal SPU, and `0x38328` keeps enough SPUs for them. Dropped: getting past that check would leave those groups without
   an SPU. So 5 SPUs are raw and one role has to run as an SPU thread. It should be a role whose local store the graphics
   chip does not use, which leaves IOP, SPU2, VU1 and EE DMA. Not designed yet.
-  VU1 looks best so far (read): no other SPU program holds its address, and the main CPU reaches it from three places
-  plus a pointer at `0xb5b550`. But `0x1f900` puts linked lists with main CPU pointers into its local store.
+  The choice fell on `spu2` (sound and picture), see "On the console" below.
 - **Local stores for the graphics chip: works.** Call 221 is reachable through call 10 but at first refused the local store, because
   GameOS opens its graphics contexts with 1 MiB pages. 64 KiB pages need flag bit 2, which call 670 removes with the
   instruction at `0x80000000000ebd88`. With `549b0536` changed to `549b053e` during call 670, the mapping is
   accepted. Copies out of SPU 4 and into it and commands read from it are all right (measured).
+
+## On the console (2027-01-01, measured unless marked)
+
+The port boots a PS2 disc image on a 4.93 CEX console, and the game runs at about 50 flips a second.
+
+### The TV
+- GameOS accepts flips by address (attribute `0x102`, commands `0x4E920` and `0x4E924`) and counts them, but the TV stays black.
+  `test6_display` narrowed this down: context flags, memory size, attributes `0x104` and `0x10a` and call 677 make no
+  difference. A picture came only with the flip of Sony's library.
+- That flip (read in `libgcm_sys`) queues a registered picture with `0x4E944 = number` and then shows it with
+  `0x4E924 = 0x80000000 | context << 8 | 0xf` (`0xf`: the one queued last). It uses output 1 only. The context is the
+  handle xor `0x55555555`. The XMB has context 0, so a program's first context is 1.
+- The emulator chooses its mode from the TV's abilities at `*(0x74DBD0) + 0x1C` (read): `0x200` is 720p at 50 Hz, `0x1000` at 60 Hz.
+- The capture card mutes its picture at every mode change. A black capture alone proves nothing.
+- Reading the chip's display registers with the hypervisor peek of webMAN's system call page crashes the console.
+
+### The SPU thread
+- With 5 raw SPUs one of the 6 is left for a thread. It runs `spu2`, whose local store the graphics chip does not use. The
+  original program runs unchanged apart from the patches in `tools/spuglue.py`; signals and mailboxes go through main memory.
+- The kernel expects 24 bytes per segment in `sysSpuThreadInitialize`: type, address, size, padding, source at `+0x10`, padding.
+  The SDK's structure lacks the first padding, and the kernel then loads from address 0. The group stays in the waiting state.
+- The picture signals at `0x49958` and `0x499E0` go to the SPU in `*(0xB53000)`, which is SPU 0, not to `spu2`.
+
+### Gamepads
+- `port/source/pads.c` replaces the USB and Bluetooth code. The records at `*(0x2456618)` take the button array of
+  `cellPadGetData` almost unchanged (read at `0xbc168`).
+- Without a connected gamepad the emulator stops the game and shows "Press the PS button."

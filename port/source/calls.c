@@ -183,6 +183,9 @@ static void replaced(struct frame *f, u32 number)
         U64((u32)r[6]) = at;
         return;
     }
+    case 26:                                                /* graphics commands for a flip: where to, picture */
+        r[3] = display_flip((u32)r[3], (u32)r[4]);
+        return;
     case 24: case 25: {                                     /* signals to the SPU whose address is in 0xb53000 */
         u32 to = (u32)r[number == 24 ? 9 : 11] + 0x400C, bits = number == 24 ? 1 : 0x800;
         static u32 shown;

@@ -107,6 +107,7 @@ static void clean_up(void)
             lv2syscall3(151, n, class, 0);                                  /* interrupt mask: none */
         }
     sound_state();
+    display_save();
     shutting_down = 1;
     LOG("threads stop\n");
     sound_stop();
@@ -129,7 +130,19 @@ static void clean_up(void)
 static void end_of_trial(void *unused)
 {
     (void)unused;
-    sleep_us(20000000);
+    s32 file;
+    u64 got = 0;
+    char text[8] = "";
+    u32 seconds = 0;                        /* how long, from a file; 0 or no file: 20 s, 999: no end */
+    if (!sysLv2FsOpen("/dev_hdd0/game/TESTHIM01/USRDIR/port.time", SYS_O_RDONLY, &file, 0, NULL, 0)) {
+        sysLv2FsRead(file, text, sizeof text - 1, &got);
+        sysLv2FsClose(file);
+        for (char *c = text; *c >= '0' && *c <= '9'; c++)
+            seconds = seconds * 10 + (*c - '0');
+    }
+    if (seconds == 999)
+        sysThreadExit(0);
+    sleep_us((seconds ? seconds : 20) * 1000000);
     if (pause_wanted)
         sleep_us(30000000);
     log_pause = 0;
@@ -335,10 +348,6 @@ static void finish_spu_tables(void)
         U32(open[i].word) = open[i].value;
 }
 
-/* The emulator's gamepads, which its USB part made: 7 records of 0xf8 bytes, a mask of the connected ones at 0x6c9, and at
- * 0x6d0 to 0x6f8 the functions to call when something happens. */
-static u8 pads[0x1000] __attribute__((aligned(128)));
-
 static void set_up_2(void)
 {
     u32 to = EE_BASE + 0x1FC00000;
@@ -359,7 +368,7 @@ static void set_up_2(void)
     U64(0x934988 + 0x20) = U64(0x934988 + 0x28) = memory(0x80000);      /* the next one holds the object made at 0xb28c4 */
     STEP(0xB9D54, 0, 0, 0, 0);
     STEP(0xB28C4, 0, 0, 0, 0);                                          /* the USB controller that PS2 programs see */
-    U64(0x2456608) = U64(0x2456618) = PTR(pads);
+    pads_start();
     STEP(0x133C80, 0, 0, 0, 0);
     STEP(0x12BE04, 0, 0, 0, 0);
     STEP(0x137AF8, 0, 0, 0, 0);

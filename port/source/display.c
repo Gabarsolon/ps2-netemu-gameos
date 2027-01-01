@@ -1,6 +1,7 @@
 /* The TV. The emulator programs the display chip itself and shows a picture by giving the graphics driver its address in
  * video memory (0x115f00). GameOS has the same driver command, but only takes addresses it has been told about. */
 #include <string.h>
+#include <sys/file.h>
 #include <sys/lv2_syscall.h>
 #include <sys/thread.h>
 #include <sysutil/video.h>
@@ -43,6 +44,19 @@ static s32 configure(u32 width, u32 height)
     for (u32 i = 0; i < PICTURES_HELD; i++)
         graphics_attribute(0x104, i, (u64)width << 32 | height, (u64)PITCH << 32 | (FIRST + i * NEXT), 0);
     return r;
+}
+
+/* The graphics commands that show a picture. The emulator's own version (0x115f00) gives the driver an address for both
+ * outputs. GameOS accepts that, but the TV stays black (measured): like Sony's library, a program has to queue one of its
+ * registered pictures and then ask for it by number, context included, on output 1. Returns the end of the commands. */
+u32 display_flip(u32 to, u32 offset)
+{
+    u32 picture = (offset - FIRST) / NEXT;
+    const u32 commands[6] = {0x4E000, 0xCAFEBABE, 0x4E944, picture,
+                             0x4E924, 0x80000000u | (context_number() ^ 0x55555555u) << 8 | picture};
+    for (u32 i = 0; i < 6; i++)
+        U32(to + i * 4) = commands[i];
+    return to + sizeof commands;
 }
 
 /* The PS2's side of the picture, test help: the flags of the emulator's top page (see tools/rebase.py), what the front end
@@ -90,8 +104,47 @@ static void display_thread(void *unused)
     sysThreadExit(0);
 }
 
+/* Test help: saves what is on the TV, from video memory. The driver's page has the real address, 0x500000 above ours. */
+void display_save(void)
+{
+    static u32 row[1280];
+    u32 width = U32(SCREEN + 0x10), height = U32(SCREEN + 0x14), at = U32(HEAD(1) + 12) - 0x500000;
+    s32 file;
+    u64 done;
+    if (at < FIRST || at > FIRST + 3 * NEXT || width > 1280 || height > 720)
+        return;
+    if (sysLv2FsOpen("/dev_hdd0/tmp/port_picture.bin", SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC, &file, 0666, NULL, 0))
+        return;
+    for (u32 y = 0; y < height; y++) {
+        for (u32 x = 0; x < width; x++)
+            row[x] = U32(0xC0000000u + at + y * PITCH + x * 4);
+        sysLv2FsWrite(file, row, width * 4, &done);
+    }
+    sysLv2FsClose(file);
+    LOG("picture at %x saved, %ux%u\n", (unsigned)at, (unsigned)width, (unsigned)height);
+    static const struct { const char *name; u32 from, size; } big[] = {
+        {"/dev_hdd0/tmp/port_gs.bin", 0xB4000000u, 0x1700000}, {"/dev_hdd0/tmp/port_video.bin", 0xC0000000u, 0x1000000}};
+    for (u32 i = 0; i < 2; i++) {
+        if (sysLv2FsOpen(big[i].name, SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC, &file, 0666, NULL, 0))
+            continue;
+        static u64 part[0x8000];
+        for (u32 a = 0; a < big[i].size; a += sizeof part) {
+            for (u32 k = 0; k < sizeof part / 8; k++)
+                part[k] = U64(big[i].from + a + k * 8);
+            sysLv2FsWrite(file, part, sizeof part, &done);
+        }
+        sysLv2FsClose(file);
+    }
+}
+
+/* What the TV can show, as the emulator's settings have it (read at 0x11b258, used at 0x262664 to choose the mode). */
+#define TV_CAN (*(volatile u32 *)(uintptr_t)((u32)U64(0x74DBD0) + 0x1C))
+enum { CAN_720P_50 = 0x200, CAN_720P_60 = 0x1000 };
+
 void display_start(void)
 {
     sys_ppu_thread_t id;
+    LOG("  TV can do %x\n", (unsigned)TV_CAN);
+    TV_CAN = CAN_720P_50 | CAN_720P_60;
     sysThreadCreate(&id, display_thread, NULL, 140, 0x8000, 0, (char *)"display");
 }
