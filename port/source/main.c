@@ -61,8 +61,10 @@ void dump_spus(void)
         char name[40];
         s32 file;
         u64 done;
-        U32(at + 0x401C) = 0;
-        for (u32 i = 0; i < 100 && U32(at + 0x4024) & 1; i++)
+#ifdef CONSOLE
+        U32(at + 0x401C) = 0;               /* RPCS3 never returns from this while the program loops */
+#endif
+        for (u32 i = 0; i < 20 && U32(at + 0x4024) & 1; i++)
             sleep_us(1000);
         LOG("SPU %u: status %x, then %x at %x, DMA queue %x, tags %x, mailbox %x\n", (unsigned)n, (unsigned)status,
             (unsigned)U32(at + 0x4024), (unsigned)U32(at + 0x4034), (unsigned)queue, (unsigned)tags, (unsigned)U32(at + 0x4014));

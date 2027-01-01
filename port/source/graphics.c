@@ -67,7 +67,8 @@ void graphics_open(void)
         leave("no graphics context");
 }
 
-/* The emulator builds the addresses of the control registers and reports with "oris rX,rX,high half". */
+/* The emulator builds the addresses of the control registers and reports with "oris rX,rX,high half", at 0x285890
+ * with "addis", which takes the same half as long as the low half stays below 0x8000. */
 static void set_high_half(u32 at, u64 address)
 {
     U32(at) = (U32(at) & 0xFFFF0000u) | (u32)(address >> 16 & 0xFFFF);
@@ -76,10 +77,11 @@ static void set_high_half(u32 at, u64 address)
 
 void graphics_connect(void)
 {
-    static const u32 uses_control[] = {0x1B500, 0x1B5F0, 0x1BEE4, 0x1BEE8, 0x285884, 0x285F78}, uses_reports[] = {0x1157BC};
+    static const u32 uses_control[] = {0x1B500, 0x1B5F0, 0x1BEE4, 0x1BEE8, 0x285884, 0x285F78}, uses_reports[] = {0x1157BC, 0x285890};
     for (u32 i = 0; i < sizeof uses_control / 4; i++)
         set_high_half(uses_control[i], control);
-    set_high_half(uses_reports[0], reports);
+    for (u32 i = 0; i < sizeof uses_reports / 4; i++)
+        set_high_half(uses_reports[i], reports);
     U32(GRAPHICS + CONTEXT) = context;
     U32(GRAPHICS + MEMORY) = handle;
     U64(GRAPHICS + VIDEO) = video;
