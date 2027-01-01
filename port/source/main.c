@@ -296,6 +296,10 @@ static void finish_spu_tables(void)
         U32(open[i].word) = open[i].value;
 }
 
+/* The emulator's gamepads, which its USB part made: 7 records of 0xf8 bytes, a mask of the connected ones at 0x6c9, and at
+ * 0x6d0 to 0x6f8 the functions to call when something happens. */
+static u8 pads[0x1000] __attribute__((aligned(128)));
+
 static void set_up_2(void)
 {
     u32 to = EE_BASE + 0x1FC00000;
@@ -313,6 +317,7 @@ static void set_up_2(void)
     /* Memory for USB and Bluetooth. Their tasks do not run, because GameOS has the devices, but other code uses the memory. */
     U64(0x934958 + 0x20) = U64(0x934958 + 0x28) = memory(0x60000);      /* its pool: address, address for devices */
     STEP(0xB9D54, 0, 0, 0, 0);
+    U64(0x2456608) = U64(0x2456618) = PTR(pads);
     STEP(0x133C80, 0, 0, 0, 0);
     STEP(0x12BE04, 0, 0, 0, 0);
     STEP(0x137AF8, 0, 0, 0, 0);

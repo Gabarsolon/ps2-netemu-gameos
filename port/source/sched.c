@@ -244,6 +244,13 @@ void kernel(struct frame *f, u32 number)
         return;
     case 0x10:
         LOG("the emulator gives up at %x, code %x\n", (unsigned)f->lr - 4, (unsigned)f->r[3]);
+        LOG("  interrupts %u, r16 %x, r28 %x, r29 %x, r30 %x, r31 %x, callers", (unsigned)c->ee, (unsigned)f->r[16],
+            (unsigned)f->r[28], (unsigned)f->r[29], (unsigned)f->r[30], (unsigned)f->r[31]);
+        for (u32 sp = (u32)r[1], i = 0; i < 8 && sp && !(sp & 15); i++) {
+            LOG(" %x", (unsigned)U64(sp + 16));
+            sp = (u32)U64(sp) > sp ? (u32)U64(sp) : 0;
+        }
+        LOG("\n");
         leave("error in the emulator");
     case 0x1002:                                            /* after a graphics tile is set; its kernel has no such call */
         return;

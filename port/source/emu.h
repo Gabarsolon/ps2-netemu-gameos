@@ -23,7 +23,7 @@
 struct frame {
     u64 link_area[0x100 / 8];
     u64 r0, lr, ctr;       /* 0x100 */
-    u64 r[32];             /* 0x118: r[n], r[0] and r[1] are unused */
+    u64 r[32];             /* 0x118: r[n]. r[1] is unused, r[0] only valid in dispatch() */
     u64 cr, xer, back;     /* 0x218; back is in the stub, 12 bytes before the original instruction */
 };
 _Static_assert(__builtin_offsetof(struct frame, cr) == 0x218, "trap.S and struct frame differ");

@@ -191,7 +191,7 @@ static void replaced(struct frame *f, u32 number)
     }
 }
 
-void port_dispatch(struct frame *f)
+static void dispatch(struct frame *f)
 {
     u32 word = U32((u32)f->back + 16), target = word >> 21 & 31;
     if (word == 0x44000002u || word == 0x44000022u) {
@@ -206,9 +206,11 @@ void port_dispatch(struct frame *f)
         replaced(f, word);
         return;
     }
-    if (word < 0x4000)
+    if (word < 0x4000) {
         if (!file_call(f, word))
             unknown(f, "low function", word);
+        return;
+    }
     switch (word >> 1 & 0x3FF) {
     case 83:                                               /* mfmsr */
         f->r[target] = msr_of(f);
@@ -237,4 +239,12 @@ void port_dispatch(struct frame *f)
     default:
         unknown(f, "instruction", word);
     }
+}
+
+/* Called by port_trap. The stub, not port_trap, saves and restores r0, in a place of its own. */
+void port_dispatch(struct frame *f)
+{
+    f->r[0] = f->r0;
+    dispatch(f);
+    f->r0 = f->r[0];
 }
