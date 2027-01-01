@@ -33,6 +33,11 @@ void *__librt_sbrk_r(struct _reent *reent, ptrdiff_t step)
 
 /* --- log: every line is flushed, so a crash shows where it happened --- */
 static s32 out = -1;
+void sleep_us(u32 us) { lv2syscall1(141, us); }
+
+/* Test help: wait this long after every line, so that the line can be read over FTP before a freeze. */
+static u32 log_pause, pause_wanted;
+
 void LOG(const char *format, ...)
 {
     char line[256];
@@ -43,6 +48,34 @@ void LOG(const char *format, ...)
     va_end(list);
     sysLv2FsWrite(out, line, n < (int)sizeof line ? n : (int)sizeof line - 1, &written);
     sysLv2FsFsync(out);
+    if (log_pause)
+        sleep_us(log_pause);
+}
+
+/* Test help: stops every raw SPU, says where it was, and writes its local store to /dev_hdd0/tmp/port_spu<n>.bin. */
+void dump_spus(void)
+{
+    static u32 part[0x1000];
+    for (u32 n = 0; n < RAW_SPUS; n++) {
+        u32 at = SPU_LS(n) + 0x40000, status = U32(at + 0x4024), queue = U32(at + 0x3104), tags = U32(at + 0x322C);
+        char name[40];
+        s32 file;
+        u64 done;
+        U32(at + 0x401C) = 0;
+        for (u32 i = 0; i < 100 && U32(at + 0x4024) & 1; i++)
+            sleep_us(1000);
+        LOG("SPU %u: status %x, then %x at %x, DMA queue %x, tags %x, mailbox %x\n", (unsigned)n, (unsigned)status,
+            (unsigned)U32(at + 0x4024), (unsigned)U32(at + 0x4034), (unsigned)queue, (unsigned)tags, (unsigned)U32(at + 0x4014));
+        snprintf(name, sizeof name, "/dev_hdd0/tmp/port_spu%u.bin", (unsigned)n);
+        if (sysLv2FsOpen(name, SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0))
+            continue;
+        for (u32 a = 0; a < 0x40000; a += sizeof part) {
+            for (u32 i = 0; i < sizeof part / 4; i++)
+                part[i] = U32(SPU_LS(n) + a + i * 4);
+            sysLv2FsWrite(file, part, sizeof part, &done);
+        }
+        sysLv2FsClose(file);
+    }
 }
 
 #ifdef CONSOLE
@@ -61,12 +94,14 @@ static void clean_up(void)
 static void end_of_trial(void *unused)
 {
     (void)unused;
-    lv2syscall1(141, 20000000);
+    sleep_us(20000000);
+    if (pause_wanted)
+        sleep_us(30000000);
+    log_pause = 0;
+    dump_spus();
     leave("the trial time is over");
 }
 #endif
-
-static void sleep_us(u32 us) { lv2syscall1(141, us); }
 
 void leave(const char *why)
 {
@@ -290,25 +325,29 @@ static void set_up_2(void)
     LOG("second part done\n");
 }
 
-/* A trial run ends after the stage whose digit is in this file. Without the file everything runs. */
+/* A trial run ends after the stage whose digit is in this file. Without the file everything runs. A second digit is the
+ * pause after every line of the second set-up part, in units of 0.5 seconds. */
 static u32 last_stage = 9;
 static void read_last_stage(void)
 {
     s32 file;
-    char digit = 0;
+    char digit[2] = {0, 0};
     u64 got = 0;
     s32 r = sysLv2FsOpen("/dev_hdd0/game/TESTHIM01/USRDIR/port.stage", SYS_O_RDONLY, &file, 0, NULL, 0);
     LOG("stage file: %x\n", (unsigned)r);
     if (r)
         return;
-    sysLv2FsRead(file, &digit, 1, &got);
+    sysLv2FsRead(file, digit, 2, &got);
     sysLv2FsClose(file);
-    if (got == 1 && digit >= '0' && digit <= '9')
-        last_stage = digit - '0';
+    if (got >= 1 && digit[0] >= '0' && digit[0] <= '9')
+        last_stage = digit[0] - '0';
+    if (got == 2 && digit[1] >= '0' && digit[1] <= '9')
+        pause_wanted = (digit[1] - '0') * 500000;
 }
 
 static void stage(u32 number)
 {
+    log_pause = number == 3 ? pause_wanted : 0;
     LOG("stage %u of %u passed\n", (unsigned)number, (unsigned)last_stage);
     if (number >= last_stage)
         leave("last stage");

@@ -442,6 +442,9 @@ static void watch(void *arg)
             trap_everything();
 #endif
     }
+#ifndef CONSOLE
+    dump_spus();
+#endif
     sysThreadExit(0);
 }
 

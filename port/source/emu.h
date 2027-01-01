@@ -57,6 +57,8 @@ void leave(const char *why) __attribute__((noreturn));
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
 void graphics_open(void);
 s32 graphics_close(void);
+void sleep_us(u32 us);
+void dump_spus(void);
 void graphics_watch(void);
 s32 graphics_map(u32 io, u32 address, u32 size, u64 flags);
 s32 with_small_pages(s32 (*open)(void));                        /* kernel.c, console only */

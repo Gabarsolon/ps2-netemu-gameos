@@ -1,4 +1,5 @@
 /* The graphics chip. The emulator opens it through the hypervisor (0x1c2e4); here GameOS does that. */
+#include <stdio.h>
 #include <sys/lv2_syscall.h>
 #include <sys/thread.h>
 #include "emu.h"
@@ -25,10 +26,26 @@ static s32 context_allocate(void)
     return (s32)p1;
 }
 
+/* The chip must have nothing left to do, or closing its context can freeze the console. */
+static void wait_idle(void)
+{
+    u32 still = 0, ms = 0;
+    for (u32 old = 0; still < 200 && ms < 3000; ms += 10) {
+        u32 put = U32((u32)control + 0x40), get = U32((u32)control + 0x44);
+        still = get == put && get == old ? still + 10 : 0;
+        old = get;
+        sleep_us(10000);
+    }
+    LOG("graphics %s after %u ms, put %x, get %x, ref %x\n", still < 200 ? "STILL BUSY" : "idle", (unsigned)ms,
+        (unsigned)U32((u32)control + 0x40), (unsigned)U32((u32)control + 0x44), (unsigned)U32((u32)control + 0x48));
+}
+
 s32 graphics_close(void)
 {
     if (!context)
         return 0;
+    wait_idle();
+    sleep_us(2000000);                      /* time to read the log over FTP, in case the next call freezes the console */
     lv2syscall1(671, context);
     return (s32)p1;
 }
@@ -101,13 +118,15 @@ s32 graphics_map(u32 io, u32 address, u32 size, u64 flags)
 static void watch(void *unused)
 {
     (void)unused;
-    for (u32 n = 0; n < 4; n++) {
-        lv2syscall1(141, 3000000);                          /* sleep 3 seconds */
+    for (u32 n = 0; n < 15; n++) {
+        char line[200];
+        s32 used;
+        sleep_us(3000000);
         u32 put = U32((u32)control + 0x40), get = U32((u32)control + 0x44);
-        LOG("    [graphics: put %x, get %x, ref %x", (unsigned)put, (unsigned)get, (unsigned)U32((u32)control + 0x48));
+        used = snprintf(line, sizeof line, "    [graphics: put %x, get %x, ref %x", (unsigned)put, (unsigned)get, (unsigned)U32((u32)control + 0x48));
         for (u32 i = 0; get >= 0x4000000 && get < 0x5700000 && i < 8; i++)
-            LOG(" %08x", (unsigned)U32(get + 0xB0000000u + i * 4));
-        LOG("]\n");
+            used += snprintf(line + used, sizeof line - used, " %08x", (unsigned)U32(get + 0xB0000000u + i * 4));
+        LOG("%s]\n", line);
     }
     sysThreadExit(0);
 }
