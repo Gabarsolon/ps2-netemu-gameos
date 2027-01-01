@@ -14,6 +14,9 @@ void unknown(const struct frame *f, const char *what, u32 number)
 {
     LOG("%s %u at %x, called from %x: %x %x %x %x %x\n", what, (unsigned)number, (unsigned)site_of(f), (unsigned)f->lr,
         (unsigned)f->r[3], (unsigned)f->r[4], (unsigned)f->r[5], (unsigned)f->r[6], (unsigned)f->r[7]);
+#ifdef CONSOLE
+    log_drive();
+#endif
     leave("a call the port does not know");
 }
 

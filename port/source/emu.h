@@ -67,6 +67,7 @@ int thread_object(u32 thread, u64 *to);                      /* kernel.c, 1536 b
 struct trap_note { u32 lr, r11, count; s32 inside; };        /* last trap of the other thread, of the main CPU's */
 extern struct trap_note last_trap[2];
 void sample_cpu(void);
+void log_drive(void);
 void stop_fault_reports(void);
 void graphics_watch(void);
 s32 graphics_map(u32 io, u32 address, u32 size, u64 flags);

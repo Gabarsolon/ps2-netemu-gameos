@@ -472,6 +472,22 @@ static void save(const char *name, u32 from, u32 size)
     }
 }
 
+/* Test help: the last requests of the I/O program, and the disc drive. */
+void log_drive(void)
+{
+    LOG("quit flag %x\n", (unsigned)*(volatile uint8_t *)(uintptr_t)0x934161);
+    for (u32 i = requests > REQUESTS ? requests - REQUESTS : 0; i < requests; i++) {
+        struct request *q = &request[i % REQUESTS];
+        LOG("  request %u: %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
+    }
+    for (u32 at = 0xb53a00; at < 0xb53a00 + 0x100; at += 32)
+        LOG("  drive registers: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
+            (unsigned)U32(at + 12), (unsigned)U32(at + 16), (unsigned)U32(at + 20), (unsigned)U32(at + 24), (unsigned)U32(at + 28));
+    for (u32 at = 0x2458208; at < 0x2458208 + 0x100; at += 32)
+        LOG("  drive: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
+            (unsigned)U32(at + 12), (unsigned)U32(at + 16), (unsigned)U32(at + 20), (unsigned)U32(at + 24), (unsigned)U32(at + 28));
+}
+
 static s32 unmap(u32 at) { u32 block; lv2syscall2(335, at, PTR(&block)); return (s32)p1; }
 void sample_cpu(void)
 {
@@ -503,16 +519,7 @@ void sample_cpu(void)
                 (unsigned)(object[7] >> 32), (unsigned long long)object[55], (unsigned long long)object[53], (unsigned long long)object[54]);
             log_registers(object + 19);
         }
-    for (u32 i = requests > REQUESTS ? requests - REQUESTS : 0; i < requests; i++) {
-        struct request *q = &request[i % REQUESTS];
-        LOG("  request %u: %x %08x %08x pc %08x\n", (unsigned)i, (unsigned)q->op, (unsigned)q->address, (unsigned)q->value, (unsigned)q->pc);
-    }
-    for (u32 at = 0xb53a00; at < 0xb53a00 + 0x100; at += 32)
-        LOG("  drive registers: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
-            (unsigned)U32(at + 12), (unsigned)U32(at + 16), (unsigned)U32(at + 20), (unsigned)U32(at + 24), (unsigned)U32(at + 28));
-    for (u32 at = 0x2458208; at < 0x2458208 + 0x100; at += 32)
-        LOG("  drive: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)U32(at), (unsigned)U32(at + 4), (unsigned)U32(at + 8),
-            (unsigned)U32(at + 12), (unsigned)U32(at + 16), (unsigned)U32(at + 20), (unsigned)U32(at + 24), (unsigned)U32(at + 28));
+    log_drive();
     LOG("request of the IOP program: %08x %08x %08x %08x\n", (unsigned)U32(SPU_LS(0) + 0x2C090), (unsigned)U32(SPU_LS(0) + 0x2C094),
         (unsigned)U32(SPU_LS(0) + 0x2C098), (unsigned)U32(SPU_LS(0) + 0x2C09C));
     static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};
