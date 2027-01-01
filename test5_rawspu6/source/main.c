@@ -30,7 +30,7 @@ SYS_PROCESS_PARAM(1001, 0x10000);
 #define OLD 0x409D00204BFFFF11ULL
 #define NEW 0x419C00204BFFFF11ULL           /* blt: raw may be equal to usable */
 /* Call 670 keeps only the bits 0xff0 of the context flags. Bit 2 asks the hypervisor for 64 KiB pages instead of 1 MiB,
- * and local stores are only aligned to 512 KiB. 1 changes that instruction while the context is opened. NOT RUN YET. */
+ * and local stores are only aligned to 512 KiB. 1 changes that instruction while the context is opened. */
 #ifndef SMALL_PAGES
 #define SMALL_PAGES 0
 #endif
@@ -239,9 +239,20 @@ static int graphics(void)
     if (r)
         return 0;
     command(1 << 18 | 0x2000); command(0x31337303);         /* the copy engine */
+    command(1 << 18 | 0x2180); command(0x66604200);         /* where it reports the end of a copy */
     r = finish(0x1001);
     LOG("  command from main memory: %s\n", r ? "ok" : "failed");
-    return r;
+    if (!r)
+        return 0;
+    for (u32 i = 0; i < 0x100; i += 4) {
+        WORD(block + 0x82000 + i) = 0x77000000u + i;
+        WORD(block + 0x83000 + i) = 0;
+    }
+    copy(0x82000, 0x83000, 0x100);
+    r = finish(0x1002);
+    LOG("  copy inside main memory: %s, first %x last %x\n", r ? "ok" : "stuck", (unsigned)WORD(block + 0x83000),
+        (unsigned)WORD(block + 0x830FC));
+    return r && WORD(block + 0x830FC) == 0x770000FCu;
 }
 
 /* D and E for one SPU */

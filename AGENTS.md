@@ -46,7 +46,8 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
    ID, webMAN clicks an XMB item instead, which can start the disc in the drive.
 5. Open `http://<console>/play.ps3?<ID>`, read the app's log over FTP, and grab the screen again to confirm the
    XMB is back.
-6. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`.
+6. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`. Run `recover` and
+   `restart` without a time limit: stopped halfway, they leave the plug off.
 
 A hang loses files created shortly before it. Upload the log file first and let the app write into it, as
 `local/console.sh` does. Resume a faulting thread only once it is parked, or LV2 panics.
