@@ -320,7 +320,7 @@ game offers to format it.
   reach 1.5 MiB/s only, so the port reads 32 KiB at a time.
 
 **Measured:** GameOS needs memory of its own for a read of 32 KiB. When the program has taken nearly all of it, single sectors still
-work, and larger reads end with `80010001`. So the cache leaves at least 384 KiB free.
+work, and larger reads end with `80010001`. So the cache gets smaller (down to 512 KiB) until 384 KiB stay free.
 
 The meaning of `0x29` comes from Cobra's source ("current 0x29 profile"). The emulator asks for one sector at a time. `drive.c` reads
 ahead into a cache, and the other tasks run while one waits, on the event of the original's disk driver (`0x40000000`).
@@ -334,7 +334,7 @@ supported yet.
 - **Measured:** when GameOS sees the PS button it opens its own menu (events `0x121` and `0x131`) and keeps the data of all
   gamepads, `info` of `ioPadGetInfo2` becomes 1. That menu does not appear on the screen; the reason is not known. `ATTRIBUTE`
   0x10 in PARAM.SFO changes nothing. So the PS button ends the run for now, and L3 + R3 opens the emulator's menu.
-- **Measured:** nothing closes that menu: not the PS button again, not circle, not 40 seconds of waiting. The game runs on behind
+- **Measured:** nothing closes that menu: not the PS button again, not circle, within about 15 seconds. The game runs on behind
   it. **Assumed:** the menu needs an SPU, and the port holds six of them, five as raw SPUs that GameOS cannot interrupt.
 - "Reassign the Controller" calls `0xbcb98`, which swaps two records and then sets the lights through the emulator's own USB code
   (`0xd0844`, `0xd0920`, `0xd09fc`). That waits for ever and takes so much time that webMAN hardly answers. The port makes the swap.
