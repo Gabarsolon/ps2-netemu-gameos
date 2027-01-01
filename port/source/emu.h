@@ -62,6 +62,8 @@ s32 graphics_close(void);
 void sleep_us(u32 us);
 void dump_spus(void);
 void dump_stacks(void);
+struct trap_note { u32 lr, r11, count; s32 inside; };        /* last trap of the other thread, of the main CPU's */
+extern struct trap_note last_trap[2];
 void sample_cpu(void);
 void stop_fault_reports(void);
 void graphics_watch(void);

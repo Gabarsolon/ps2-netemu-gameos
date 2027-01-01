@@ -203,6 +203,10 @@ void give_up(const struct frame *f)
         reschedule(0);
 }
 
+static u32 running[HANDLERS];
+static volatile u32 fault_step;
+static void log_registers(const u64 *r);
+
 void kernel(struct frame *f, u32 number)
 {
     int thread;
@@ -255,14 +259,17 @@ void kernel(struct frame *f, u32 number)
         r[3] = STOPPED_AT;
         STOPS++;
         return;
-    case 0xF:                                               /* start it, perhaps with an earlier deadline */
-        if (r[7] && (s64)DEADLINE > (s64)r[7])
-            DEADLINE = r[7];
+    case 0xF:                                               /* start it, perhaps with an earlier deadline in r3 */
+        if (r[3] && (s64)DEADLINE > (s64)r[3])
+            DEADLINE = r[3];
         if (--STOPS == 0)
             alarm_at = DEADLINE;
         return;
     case 0x10:
         LOG("the emulator gives up at %x, code %x\n", (unsigned)f->lr - 4, (unsigned)f->r[3]);
+        LOG("  stack %x, deadline %llx, time %llx, alarm %llx, stored fault %x at %x\n", (unsigned)PTR(r), (unsigned long long)DEADLINE,
+            (unsigned long long)now(), (unsigned long long)alarm_at, (unsigned)fault_step, (unsigned)running[FAULT_HANDLER]);
+        log_registers(f->r);
         LOG("  interrupts %u, r16 %x, r28 %x, r29 %x, r30 %x, r31 %x, callers", (unsigned)c->ee, (unsigned)f->r[16],
             (unsigned)f->r[28], (unsigned)f->r[29], (unsigned)f->r[30], (unsigned)f->r[31]);
         for (u32 sp = (u32)r[1], i = 0; i < 8 && sp && !(sp & 15); i++) {
@@ -416,6 +423,7 @@ static void cpu_thread(void *arg)
  * replaces the instruction by a call to a handler, and the thread repeats it. */
 #define FAULT_PARK_US 300                                   /* see fault_thread */
 static struct { u32 pc; u64 address; } fault;
+static volatile u32 fault_step;                             /* test help: how far fault_thread got */
 __attribute__((used, noinline)) void fault_stack(void)
 {
     struct context *c = &in_handler[FAULT_HANDLER];
@@ -452,11 +460,23 @@ static void save(const char *name, u32 from, u32 size)
 static s32 unmap(u32 at) { u32 block; lv2syscall2(335, at, PTR(&block)); return (s32)p1; }
 void sample_cpu(void)
 {
+    LOG("main CPU: interrupts %s, timer handler %s, fault step %u at %x for %llx, %u faults\n", cpu.ee ? "on" : "off",
+        in_handler[0].depth ? "runs" : "idle", (unsigned)fault_step, (unsigned)fault.pc, (unsigned long long)fault.address,
+        (unsigned)running[FAULT_HANDLER]);
+    for (u32 i = 0; i < 6; i++) {
+        LOG("translator lock %llx, wanted %x %x, timer stops %u; traps: main CPU %u at %x call %x inside %d, tasks %u at %x call %x inside %d\n",
+            (unsigned long long)U64(0x260A800), (unsigned)U32(0x260A880), (unsigned)U32(0x260AC0C), (unsigned)STOPS,
+            (unsigned)last_trap[1].count, (unsigned)last_trap[1].lr, (unsigned)last_trap[1].r11, (int)last_trap[1].inside,
+            (unsigned)last_trap[0].count, (unsigned)last_trap[0].lr, (unsigned)last_trap[0].r11, (int)last_trap[0].inside);
+        sleep_us(3000);
+    }
     static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};
     save("/dev_hdd0/tmp/port_code.bin", code[0].from, code[0].size);
     save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);
     save("/dev_hdd0/tmp/port_state.bin", 0x748000, 0x10000);
     save("/dev_hdd0/tmp/port_stack.bin", 0x800000, 0x10000);
+    save("/dev_hdd0/tmp/port_timer.bin", PTR(handler_stack), STACK);
+    LOG("timer stack at %x\n", (unsigned)PTR(handler_stack));
     s32 gone = unmap(EE_BASE);
     sampling = 1;
     for (u32 i = 0; i < 2; i++)
@@ -484,6 +504,7 @@ static void fault_thread(void *arg)
         /* GameOS sends the event before it has parked the thread, and resuming a thread that is not parked is a kernel
          * panic (if it was preempted in between). So this thread has the lowest priority, and waits. */
         lv2syscall1(141, FAULT_PARK_US);
+        fault_step = 1;
         u32 address = (u32)e.data_1, thread = (u32)e.data_2, ps2 = address - EE_BASE;
         s32 r = fault_context(thread, &at);
         u32 pc = (u32)at.pc;
@@ -504,22 +525,26 @@ static void fault_thread(void *arg)
         }
         int lock = cpu.ee;                                  /* else the parked thread has it */
         u32 before = U32(pc);
-        if (lock)
-            sysMutexLock(interrupts_off[1], 0);
         fault.pc = pc;
         fault.address = 2ULL << 32 | ps2;
+        fault_step = 2;
+        if (lock)
+            sysMutexLock(interrupts_off[1], 0);
+        fault_step = 3;
         in_handler[FAULT_HANDLER].depth = 1;
         in_handler[FAULT_HANDLER].ee = 0;
         task_switch(&native_sp[FAULT_HANDLER], new_stack(handler_stack[FAULT_HANDLER], STACK, fault_stack));
         in_handler[FAULT_HANDLER].depth = 0;
         if (lock)
             sysMutexUnlock(interrupts_off[1]);
-        if (running[FAULT_HANDLER]++ < 100)
+        fault_step = 4;
+        if (running[FAULT_HANDLER]++ < 1000)
             LOG("  register %x used at %x: %08x becomes %08x\n", (unsigned)ps2, (unsigned)pc, (unsigned)before, (unsigned)U32(pc));
         if ((r = resume(thread)) != 0) {
             LOG("resume: %x\n", (unsigned)r);
             leave("memory fault");
         }
+        fault_step = 0;
     }
 }
 

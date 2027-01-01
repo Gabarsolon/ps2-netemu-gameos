@@ -241,10 +241,18 @@ static void dispatch(struct frame *f)
     }
 }
 
+struct trap_note last_trap[2];
+
 /* Called by port_trap. The stub, not port_trap, saves and restores r0, in a place of its own. */
 void port_dispatch(struct frame *f)
 {
     f->r[0] = f->r0;
+    struct trap_note *note = &last_trap[on_main_cpu_thread(f) != 0];        /* test help */
+    note->lr = (u32)f->lr;
+    note->r11 = (u32)f->r[11];
+    note->count++;
+    note->inside++;
     dispatch(f);
+    note->inside--;
     f->r0 = f->r[0];
 }

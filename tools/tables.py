@@ -49,6 +49,39 @@ EMITTED = {
     0x17D670: (call(0x17D670, RLWIMI), call(0x17D670, EMIT_ADDIS)),
 }
 
+# Generated blocks leave through "blta cr2,handler" when a PS2 event is due. That instruction has 16 bits for the address,
+# which was enough for the handlers' old place at 0x3800 but is not for 0x15e00 (rebase.py). When the finished block is
+# about to be placed, this turns every such jump into a relative one, to a "ba handler" that it adds at the block's end.
+LENGTH_STORE, FAR_JUMPS = 0x1B0448, 0x15F60                                 # r30 - 12304: length, then the words
+FAR_JUMPS_CODE = (
+    0x2C080000,                                                             # cmpwi  r8,0
+    0x41820000,                                                             # beq    done (distance below)
+    0x393E0000 | -12300 & 0xFFFF,                                           # addi   r9,r30,-12300
+    0x550A103A, 0x7D4A4A14,                                                 # slwi   r10,r8,2 ; add r10,r10,r9
+    0x81690000,                                                             # next: lwz r11,0(r9)
+    0x6D6C4000,                                                             # xoris  r12,r11,0x4000
+    0x558C078A,                                                             # rlwinm r12,r12,0,30,5
+    0x2C0C0002,                                                             # cmpwi  r12,2        a bc with AA=1, LK=0?
+    0x40820000 | 13 * 4,                                                    # bne    skip
+    0x550C103A, 0x7D8CF214,                                                 # slwi   r12,r8,2 ; add r12,r12,r30
+    0x5560043A, 0x64004801, 0x60000002,                                     # rlwinm r0,r11,0,16,29 ; ba 0x10000 | address
+    0x900C0000 | -12300 & 0xFFFF,                                           # stw    r0,-12300(r12)
+    0x39080001,                                                             # addi   r8,r8,1
+)
+
+
+def far_jumps():
+    """The code above, with the parts that depend on its length."""
+    code = list(FAR_JUMPS_CODE)
+    code += [0x398C0000 | -12300 & 0xFFFF, 0x7C096050,                      # addi r12,r12,-12300 ; subf r0,r9,r12
+             0x0D007FFC,                                                    # twgti  r0,0x7ffc    the block is too long
+             0x500B043E, 0x91690000,                                        # rlwimi r11,r0,0,16,31 ; stw r11,0(r9)
+             0x39290004, 0x7C295040]                                        # skip: addi r9,r9,4 ; cmpld r9,r10
+    code += [0x41800000 | 5 * 4 - len(code) * 4 & 0xFFFC]                   # blt    next
+    code[1] = 0x41820000 | (len(code) - 1) * 4                              # beq    done
+    code += [0x911E0000 | -12304 & 0xFFFF, 0x79050020]                      # done: stw r8,-12304(r30) ; clrldi r5,r8,32
+    return code + [18 << 26 | LENGTH_STORE + 4 - (FAR_JUMPS + len(code) * 4) & 0x3FFFFFC]
+
 
 def is_base(va, w, reg):
     """Loads the variable that holds the base, through r2 or r12?"""
@@ -103,6 +136,11 @@ def main():
     for va, (old, to) in EMITTED.items():
         assert word(va) == old, hex(va)
         new[va] = to
+    assert word(LENGTH_STORE) == 0x911ECFF0
+    new[LENGTH_STORE] = 18 << 26 | FAR_JUMPS - LENGTH_STORE & 0x3FFFFFC
+    for i, w in enumerate(far_jumps()):
+        assert word(FAR_JUMPS + i * 4) == 0 and FAR_JUMPS + i * 4 < 0x16000
+        new[FAR_JUMPS + i * 4] = w
     spans = []
     for at in merges:
         reg, pc = word(at) >> 16 & 31, word(at) >> 21 & 31
