@@ -150,7 +150,8 @@ static const u32 block_size[BLOCKS] = {0x100000, 0x1F00000, 0x400000, 0x200000, 
 static const struct { u32 at, block; } view[] = {
     {EE_BASE, EE_LOW},              {EE_BASE + 0x100000, EE_HIGH},
     {EE_BASE + 0x20000000, EE_LOW}, {EE_BASE + 0x20100000, EE_HIGH}, {EE_BASE + 0x30100000, EE_HIGH},
-    {EE_BASE + 0x1FC00000, EE_ROM}, {EE_BASE + 0x70000000, SCRATCH},
+    {EE_BASE + 0x1FC00000, EE_ROM}, {EE_BASE + 0x3FC00000, EE_ROM}, /* 0x9fc00000 and 0xbfc00000 */
+    {EE_BASE + 0x70000000, SCRATCH},
     {IOP_BASE, IOP_RAM},            {IOP_BASE + 0x1F800000, IOP_SPAD}, {IOP_BASE + 0x1FC00000, EE_ROM},
     {SPU2_BASE, SPU2_RAM},          {SPU2_BASE + 0x200000, SPU2_RAM},  {SOUND_BASE, SOUND},
     {0x91000000, VU0_DATA},         {GS_BASE, GS_MEM},             {RING_BASE, RING},
@@ -285,6 +286,7 @@ static void finish_spu_tables(void)
     const struct { u32 word, value; } open[] = {
         {0x1C1CE34, 0x757000 - 0xD0000000u}, {0x1C56934, 0x757000 - 0xD0000000u}, {0x8B3634, 0x757000 - 0xD0000000u},
         {0x8BF234, 0x757000 - 0xD0000000u},  {0x1C7F034, 0x757000 - 0xD0000000u}, {0x1CCA7B4, 0x757000 - 0xD0000000u},
+        {0x1C1CE40, memory(0x10000)},                               /* a ring of 64 KiB for the trace that the IOP program keeps */
         /* graphics registers: three programs get their address from the main CPU code, which already has the new one.
          * spu_spu2 reads the reports at 0xa0020000 itself. */
         {0x1C7F028, FRONT_END_CONTROL}, {0x1C8FE28, 0}, {0x1CCA7A8, 0}, {0x1C56928, 0xA0300000u - 0xA0020000u},

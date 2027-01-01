@@ -207,7 +207,7 @@ void kernel(struct frame *f, u32 number)
     u64 *r = f->r, bits;
     switch (number) {
     case 0:                                                 /* interrupt depth, task and state */
-        r[3] = (u64)c->depth << 56 | (u64)thread << 31 | (c->ee ? MSR_EE : 0);
+        r[3] = (u64)c->depth << 56 | (u64)thread << 30 | (c->depth ? 0 : 0x4000) | (c->ee ? MSR_EE : 0);    /* 0x4000: user mode */
         if (!thread && current)
             r[3] |= (u64)(current - task) << 48;
         return;
@@ -320,15 +320,13 @@ static void interrupt_entry(void *arg)
     u32 n = (u32)PTR(arg);
     u32 plug = starts[n].plug;
     u32 at = SPU_LS(plug - 1);
-    int tell = plug - 1 < RAW_SPUS && running[n] < 60;      /* test help: what the SPU program asks for */
+    int tell = plug - 1 < RAW_SPUS && running[n] < 300;      /* test help: what the SPU program asks for */
     if (tell)
         LOG("  SPU %u stops: %x at %x, %08x %08x %08x %08x\n", (unsigned)plug - 1, (unsigned)U32(at + 0x44024),
             (unsigned)U32(at + 0x44034), (unsigned)U32(at + 0x2C090), (unsigned)U32(at + 0x2C094), (unsigned)U32(at + 0x2C098),
             (unsigned)U32(at + 0x2C09C));
     running[n]++;
     task_switch(&native_sp[n], new_stack(handler_stack[n], STACK, on_handler_stack));
-    if (tell && plug == 1)
-        LOG("    answer %08x %08x, then %x\n", (unsigned)U32(at + 0x2C098), (unsigned)U32(at + 0x2C09C), (unsigned)U32(at + 0x44024));
     sysInterruptThreadEOI();
 }
 
@@ -591,11 +589,17 @@ void run_emulator(void)
     port_state[3] = PTR(cpu_stack);
     port_state[4] = PTR(cpu_stack) + sizeof cpu_stack;
     clock_offset = 0;
+    /* Generated code has PS2 values in every register. Its helpers take the stack from here (0x37b8 in the original), below
+     * the functions that started it. */
+    U64(0x74F7B8) = PTR(cpu_stack) + CPU_STACK - 0x8000;
     DEADLINE = alarm_at = now() + 0x7FFFFFFF;               /* the handler reads the time as DEADLINE minus the decrementer */
     for (u32 i = 0; i < TASKS; i++)
         task[i].sp = new_stack(task_stack[i], STACK, task_body);
     handlers = 1;
     connect_interrupts();
+#ifdef TRAP_AT                                              /* test help for RPCS3: who comes here, and with what registers */
+    U32(TRAP_AT) = 0x7FE00008;
+#endif
     sysThreadCreate(&thread, watch, NULL, 50, 0x4000, 0, (char *)"watch");
     sysThreadCreate(&thread, picture_thread, NULL, 150, 0x4000, 0, (char *)"pictures");
 #ifndef CONSOLE

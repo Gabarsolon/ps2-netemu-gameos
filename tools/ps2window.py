@@ -26,6 +26,9 @@ FIRST = 0x1C400                         # below: boot code that maps memory for 
 COMMANDS = {0x23B38: "command 2", 0x23AF0: "command 4"}
 SKIP = {0x1FF18: "maps memory through the emulator's kernel"}
 CLRLDI, RLWINM_CALL = 0x1DE170, 0x1DD8B0
+# The EE base also sits in a variable at 0x260a7a8, which 0x171c34 sets. These make the address that is added to it, when it
+# can be 0x80000000 or more. The other places that load it only use smaller addresses.
+BASE_IN_MEMORY = (0x14858C, 0x1486B4, 0x17F240, 0x1809B8)
 ALIGNED = (0x15BE60, 0x15EDD4, 0x15EFE4, 0x15F20C, 0x15FD30, 0x15FF3C, 0x160258, 0x16053C)
 
 
@@ -315,6 +318,11 @@ def main():
     patch.written_back()
     patch.bases()
     patch.emitted()
+    for va in BASE_IN_MEMORY:
+        w = patch.old.at(va)
+        assert w & 0xFC00FFFF == 0x78000020, hex(va)                    # clrldi rX,rY,32
+        patch.put(va, w & ~0x7E0 | 1 << 6 | 1 << 5)
+        patch.add("base from a variable")
     for what, n in sorted(patch.count.items()):
         print("%5d %s" % (n, what))
     for line in patch.log:
