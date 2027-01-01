@@ -113,6 +113,8 @@ static void spu_record(u32 at, u32 first, u32 address)
     U32(at + 0x1C) = 0xD0000000u;
 }
 
+volatile u32 clearing;
+
 static void replaced(struct frame *f, u32 number)
 {
     u64 *r = f->r;
@@ -141,8 +143,11 @@ static void replaced(struct frame *f, u32 number)
     case 10:                                                /* clears an SPU; GameOS has just created it, so its */
         if (r[3] >= 0xE0500000u)                            /* registers need nothing */
             return;
-        for (u32 at = (u32)r[3]; at < (u32)r[3] + 0x40000; at += 4)
+        for (u32 at = (u32)r[3]; at < (u32)r[3] + 0x40000; at += 4) {
+            clearing = at;                                  /* sometimes one of these never returns; see main.c */
             *(volatile u32 *)(uintptr_t)at = 0;
+        }
+        clearing = 0;
         return;
     case 12:                                                /* message to the display (0) or system manager (2) */
         LOG("    message to %u: %08x %08x %08x\n", (unsigned)r[3], (unsigned)U32((u32)r[4]), (unsigned)U32((u32)r[4] + 4),

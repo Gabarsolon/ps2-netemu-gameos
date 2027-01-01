@@ -118,7 +118,7 @@ static void keep_log(void)
 
 #define COMMAND_FILE "/dev_hdd0/tmp/port.cmd"
 #define PROGRAM "/dev_hdd0/game/TESTHIM01/USRDIR/PORT.SELF"
-static volatile u32 again, quick;
+static volatile u32 again, quick, set_up_done;
 
 static void clean_up(void)
 {
@@ -180,6 +180,11 @@ static void end_of_trial(void *unused)
         }
         if (quit_wanted)
             command = 'q';
+        /* Now and then the set-up stops for good while it clears an SPU. The reason is not known, a new start helps. */
+        if (!set_up_done && !log_pause && quarter == 80) {
+            LOG("the set-up hangs, clearing %x: new start\n", (unsigned)clearing);
+            command = 'r';
+        }
     }
     again = (command | 0x20) == 'r';
     if (command >= 'a')
@@ -563,6 +568,7 @@ int main(void)
     stage(3);
     set_up_2();
     stage(4);
+    set_up_done = 1;
     run_emulator();
     leave("end of what exists");
 }

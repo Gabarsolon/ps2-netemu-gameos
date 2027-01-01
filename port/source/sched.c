@@ -548,6 +548,7 @@ void sample_cpu(void)
     static const struct { u32 from, size; } code[] = {{0x10000000, 0x100000}, {0x11F00000, 0x100000}};
     save("/dev_hdd0/tmp/port_code.bin", code[0].from, code[0].size);
     save("/dev_hdd0/tmp/port_stubs.bin", code[1].from, code[1].size);
+    save("/dev_hdd0/tmp/port_vu0code.bin", 0x18000000, 0x20000);
     save("/dev_hdd0/tmp/port_state.bin", 0x748000, 0x10000);
     save("/dev_hdd0/tmp/port_stack.bin", 0x800000, 0x10000);
     save("/dev_hdd0/tmp/port_ram.bin", EE_BASE, 0x800000);
@@ -839,7 +840,9 @@ void run_emulator(void)
     clock_offset = 0;
     /* Generated code has PS2 values in every register. Its helpers take the stack from here (0x37b8 in the original), below
      * the functions that started it. */
+    LOG("stacks for helpers: %llx %llx\n", (unsigned long long)U64(0x74F010), (unsigned long long)U64(0x74F7B8));
     U64(0x74F7B8) = PTR(cpu_stack) + CPU_STACK - 0x8000;
+    U64(0x74F010) = PTR(cpu_stack) + CPU_STACK - 0x8000;                 /* the same for VU0 programs (0x3010) */
     DEADLINE = alarms[0] = alarms[1] = now() + 0x7FFFFFFF;               /* the handler reads the time as DEADLINE minus the decrementer */
     for (u32 i = 0; i < TASKS; i++)
         task[i].sp = new_stack(task_stack[i], STACK, task_body);

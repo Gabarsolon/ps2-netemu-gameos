@@ -144,8 +144,12 @@ static void display_thread(void *unused)
             flip_done();
         }
         (void)blanked;                                      /* the emulator has its own clock for now: picture_thread */
-        if (!(loops % 50))
+        if (!(loops % 50)) {
             patch_game();
+            static u32 told;
+            if (U64(0x74F010) != U64(0x74F7B8) && !told++)   /* test help: something cleared it once */
+                LOG("stack for VU0 programs is now %llx\n", (unsigned long long)U64(0x74F010));
+        }
         if (!(loops++ % 2000))
             tell(flips, (u32)blank[1]);
         sleep_us(1000);

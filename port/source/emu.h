@@ -99,6 +99,7 @@ void display_mode_changed(void);
 void display_prepare(u32 room);                             /* 1 MiB that nothing uses yet */
 u32 display_flip(u32 to, u32 offset);
 void display_save(void);
+extern volatile u32 clearing;                               /* calls.c: address in an SPU */
 extern volatile u32 quit_wanted;                            /* pads.c */
 void vector_mode(int like_ps2);                            /* kernel.c, console only */
 void patch_load(void);                                     /* patch.c */
