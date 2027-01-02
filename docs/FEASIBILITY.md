@@ -197,7 +197,7 @@ thread's registers (58) and resume it (57), after which it repeats the instructi
   cause of the console hang on 2026-12-31, which left no log. With a lower handler priority and a 2 ms wait the same
   calls work. The port needs a proper check instead of the wait.
 
-Measured with `test2_window`: a process receives the fault, maps the page or rewrites the faulting instruction in its
+Measured with `test/test2_window`: a process receives the fault, maps the page or rewrites the faulting instruction in its
 own text segment, and the thread carries on (32 of 32 for both). From the access to the handler takes 8 to 10 us. The
 way back was not timed. The emulator rewrites each instruction after its first fault, so this cost should be paid
 once per instruction, until the original access is put back.
@@ -211,7 +211,7 @@ makes it executable if its flags are read + execute (`5`; with the write flag, `
 be larger than its part in the file, so the caches cost no file space. From reading `0x5004`, `0x4980` and `0x4d80` in the
 kernel: at most 32 program headers, 64 KiB pages, start below `0x30000000`.
 
-Measured on the console with `test3_codecache/` (2027-01-01), which has this layout:
+Measured on the console with `test/test3_codecache/` (2027-01-01), which has this layout:
 - Code written at the start, middle and end of both caches runs, and runs again after a change.
 - It reaches the program with an absolute branch, and the other end of the cache with a relative one.
 - All areas start as zeros and keep what is written.
@@ -286,7 +286,7 @@ This comes from reading the kernel; no address above 4 GiB was tried on a consol
 
 ## Measured on the console (2026-12-31, CECH-25xx, 4.93 CEX, Cobra 8.5)
 
-`test1_highmem/`, a homebrew app started from the XMB:
+`test/test1_highmem/`, a homebrew app started from the XMB:
 
 | | Result |
 |---|---|
@@ -294,9 +294,9 @@ This comes from reading the kernel; no address above 4 GiB was tried on a consol
 | Still free in the test app | `0x92e0000`, 146.9 MiB. The SDK's default heap takes 64 MiB of the rest |
 | Free 256 MiB address ranges | 7, from `0x50000000` to `0xbfffffff` |
 | Mapping 1 MiB at `0xb0000000`, write and read back | works |
-| The same 32 MiB of memory mapped at three addresses 512 and 768 MiB apart (`test2_window/`) | works, all three show the same data |
+| The same 32 MiB of memory mapped at three addresses 512 and 768 MiB apart (`test/test2_window/`) | works, all three show the same data |
 
 - **Address space is not the limit below 4 GiB.** 1.75 GiB is free, and the emulator's memory objects add up to
   171.3 MiB. The range at `0x40000000` is free as well if the program does not use the SDK's
-  default heap: `test2_window` reserved all of `0x40000000` to `0xbfffffff`, the 2 GiB the 31-bit window needs.
+  default heap: `test/test2_window` reserved all of `0x40000000` to `0xbfffffff`, the 2 GiB the 31-bit window needs.
 - **Main memory is.** The known need is 220.8 MiB, so at least 7.8 MiB must go before anything else is added.

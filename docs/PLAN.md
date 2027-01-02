@@ -19,12 +19,12 @@ accesses. See obstacle 1 in FEASIBILITY.md.
 - A 2 GiB window for the PS2 address space has no overlaps (see FEASIBILITY.md). Mapping PS2 RAM at its mirror
   addresses works on the console.
 - The window at `0x40000000`, fault reporting and rewriting the faulting instruction all work in a process on the
-  console (`test2_window`, all stages).
+  console (`test/test2_window`, all stages).
 - `tools/rebase.py` moves the fixed addresses behind the emulator's data and takes `r12` out of the recompilers' pools
   (see FEASIBILITY.md). Its output passes its own checks on the PC. It has not run anywhere.
 - `tools/ps2window.py` moves the PS2 address spaces into the 2 GiB window, in C code and in what the recompiler emits.
   `tools/lockstep.py` compares the result with the original. It has not run anywhere either.
-- The code caches can stay at their addresses as extra executable program segments: `test3_codecache` passes on the
+- The code caches can stay at their addresses as extra executable program segments: `test/test3_codecache` passes on the
   console. `tools/tables.py` moves the lookup tables out of the way.
 - `tools/vu0mem.py` moves the data memory of VU0 into the window, and `tools/ram.py` saves 24.2 MiB, which puts the
   emulator 16.4 MiB below what a process gets. Neither result has run anywhere.
@@ -32,11 +32,11 @@ accesses. See obstacle 1 in FEASIBILITY.md.
   counterpart.
 - `tools/spuaddr.py` moves the main CPU's SPU addresses to `0xe0000000`. Checked on the PC, not run.
 - Each SPU used its own address map, which a process cannot set up (see [CALLS.md](CALLS.md), "Address map of each SPU").
-- `test4_spumap`: plain transfers work on 5 raw SPUs. Setting the maps through the kernel powered off the console
+- `test/test4_spumap`: plain transfers work on 5 raw SPUs. Setting the maps through the kernel powered off the console
   (2027-01-01), so that way is dropped.
 - `tools/spudma.py` translates the transfer addresses inside the SPU programs. Checked on the PC, not run.
 - `port/`: the scheduler and the new start function run in RPCS3 up to the first graphics commands.
-- `test5_rawspu6`: GameOS gives 5 raw SPUs, not 6, even with the changed check.
+- `test/test5_rawspu6`: GameOS gives 5 raw SPUs, not 6, even with the changed check.
 - Next: graphics access to SPU memory with 64 KiB pages, then one SPU role as a thread. See [CALLS.md](CALLS.md),
   "What blocks graphics".
 

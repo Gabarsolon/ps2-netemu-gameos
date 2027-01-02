@@ -1,6 +1,6 @@
 # test1_highmem
 
-Measures what a GameOS process gets, for [ps2-netemu-gameos](../README.md): main memory, free 256 MiB address
+Measures what a GameOS process gets, for [ps2-netemu-gameos](../../README.md): main memory, free 256 MiB address
 ranges, and whether memory can be mapped in the highest of them. It does not try addresses above 4 GiB.
 
 The result is written to `/dev_hdd0/tmp/mmtest.log`. The screen stays black for a few seconds, then the XMB returns.

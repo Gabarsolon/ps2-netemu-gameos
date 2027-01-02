@@ -127,7 +127,7 @@ GameOS gives raw SPUs the map of the process, the same for all. Of two ways out,
 - Write the seven maps into the SPUs' segment registers from the kernel. In LV2 4.93 the object of raw SPU `n` is
   `*(*(0x8000000000349010) + 0x21d8 + 8n)`, its first word points to the SPU object, and `0x35ec0` writes one segment
   entry at `*(SPU object + 0xa8) + 0x61108/0x61118/0x61110` (index, segment, address). The path to the registers is
-  measured. The first try to use them powered off the console (see `test4_spumap`), so this is dropped.
+  measured. The first try to use them powered off the console (see `test/test4_spumap`), so this is dropped.
 
 `tools/spudma.py` does the first one. Its output passes its own checks on the PC and has not run anywhere.
 
@@ -221,7 +221,7 @@ Two ways:
 | Cost | needs custom firmware, temporary until a restart | much more patching, extra copies |
 | Test in RPCS3 | no | yes |
 
-**Tried on the console on 2027-01-01 (`test5_rawspu6`), no kernel panic:**
+**Tried on the console on 2027-01-01 (`test/test5_rawspu6`), no kernel panic:**
 
 - **Sixth raw SPU: refused.** With the comparison at `0x800000000004ae78` changed from `409d0020` (`ble`) to `419c0020`
   (`blt`), call 169 gets further and then answers `0x8001000a` (busy). Three SPU thread groups of the system each need one
@@ -240,7 +240,7 @@ The port boots a PS2 disc image on a 4.93 CEX console, and the game runs at abou
 
 ### The TV
 - GameOS accepts flips by address (attribute `0x102`, commands `0x4E920` and `0x4E924`) and counts them, but the TV stays black.
-  `test6_display` narrowed this down: context flags, memory size, attributes `0x104` and `0x10a` and call 677 make no
+  `test/test6_display` narrowed this down: context flags, memory size, attributes `0x104` and `0x10a` and call 677 make no
   difference. A picture came only with the flip of Sony's library.
 - That flip (read in `libgcm_sys`) queues a registered picture with `0x4E944 = number` and then shows it with
   `0x4E924 = 0x80000000 | context << 8 | 0xf` (`0xf`: the one queued last). It uses output 1 only. The context is the
@@ -309,7 +309,7 @@ The port makes one card for each game, `/dev_hdd0/savedata/vmc/<name of the imag
 game offers to format it.
 
 ### Disc drive
-**Measured** with `test8_disc`:
+**Measured** with `test/test8_disc`:
 - Opening the drive (call 600, device `0x0101000000000006`) and asking for its size (609) work in any program. Reading (602) fails
   with `8001002f`, and files under `/dev_bdvd` cannot be read either, even by webMAN. It works again in the XMB. So starting a
   program takes away the access profile that the XMB reads discs with.
