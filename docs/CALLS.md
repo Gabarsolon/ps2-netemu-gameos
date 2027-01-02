@@ -353,7 +353,7 @@ supported yet.
 - The XMB entry made by copying files over FTP fails with `80010006`. A package with a small launcher (`port/launcher`)
   works: the launcher starts `PORT.SELF`.
 - **Measured (2027-01-02):** the console freezes at times while GameOS loads a program. It has nothing to do with the port: a program
-  of 80 KB that only starts itself again froze it, too. The cause is a plugin, `crt_ps1_auto.sprx` of PS3 240p 1.7.0, which asks
+  of 80 KB that only starts itself again froze it, too. The cause is a plugin, `crt_ps1_auto.sprx` of CRT Toolset 1.7.0, which asks
   Cobra for the list of processes every 5 seconds. In a loop the port froze after 15 to 25 starts with the plugin. Without it 300
   starts in a row worked. **Read** (in the source of PS3HEN, which has the same function as Cobra): `ps3mapi_get_all_processes_pid`
   walks the kernel's table of processes without a lock. **Assumed:** it meets a process that is only half set up or already gone.

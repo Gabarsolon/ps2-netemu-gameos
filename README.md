@@ -48,7 +48,7 @@ No Sony files are included. You make `PORT.SELF` from the emulator of your own c
 ## Known problems
 
 - The console can freeze while the program loads when an XMB plugin keeps asking Cobra for the list of processes. The automatic PS1
-  switch of PS3 240p 1.7.0 (`crt_ps1_auto.sprx`) does this every 5 seconds. Without it 300 starts out of 300 worked.
+  switch of CRT Toolset 1.7.0 (`crt_ps1_auto.sprx`) does this every 5 seconds. Without it 300 starts out of 300 worked.
 - Small gaps in the sound, and videos that run too slowly.
 
 ## Documents
