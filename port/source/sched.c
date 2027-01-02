@@ -758,6 +758,8 @@ static void fault_thread(void *arg)
         if (lock)
             sysMutexLock(interrupts_off[1], 0);
         fault_step = 3;
+        if (ps2 >= 0x10002000u && ps2 < 0x10002040u)
+            video_flush();
         in_handler[FAULT_HANDLER].depth = 1;
         in_handler[FAULT_HANDLER].ee = 0;
         task_switch(&native_sp[FAULT_HANDLER], new_stack(handler_stack[FAULT_HANDLER], STACK, fault_stack));

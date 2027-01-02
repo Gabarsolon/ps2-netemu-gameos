@@ -19,19 +19,47 @@ static void poll(void)
     wait_for(1u << TAG);
 }
 
-/* The program calls this while it waits for the time of its next sample. It catches up by itself when it gets the SPU back
- * late, so this is the moment to let the video decoder work, if there is something for it to do. */
+/* GameOS stops the clock of an SPU thread (the decrementer) while another one has the SPU. The program makes a sample when its
+ * clock reaches the value at 0x2f000, so that one moves by the time that is missing. The main CPU's clock in the shadow is up to
+ * a millisecond old, which makes ours a little late but lets no error grow. */
+static unsigned alone;                                      /* the decoder has an SPU of its own */
+static void catch_up(void)
+{
+    static volatile unsigned now[8] __attribute__((aligned(16)));
+    static unsigned offset, set;                            /* our time is offset - decrementer */
+    enum { MOST = 79800 * 15 };                             /* more than the buffers hold would be lost */
+    move(now, SHADOW + CLOCK, 16, MFC_GET_CMD);
+    wait_for(1u << TAG);
+    alone = now[1];
+    unsigned clock = spu_readch(SPU_RdDec);
+    int late = (int)(now[0] - (offset - clock));
+    if (!set || late > 0) {
+        offset = now[0] + clock;
+        if (set) {
+            now[6] += late;
+            HERE(0x2F000)[0] += late > MOST ? MOST : late;
+        }
+        set = now[0] != 0;
+    }
+    now[4]++;
+    move(now + 4, SHADOW + CLOCK + 16, 16, MFC_PUT_CMD);    /* for the log */
+    wait_for(1u << TAG);
+}
+
+/* The program calls this before each sample and while it waits for the time of the next. When it has made all that are due, this
+ * is the moment to let the video decoder work, if there is something for it to do. */
 static void share(void)
 {
     static volatile unsigned start[32] __attribute__((aligned(128))), signals[32] __attribute__((aligned(128)));
     static unsigned rounds;
-    if (rounds++ & 3)
+    if (alone || rounds++ & 3 || (int)(HERE(0x2F000)[0] - spu_readch(SPU_RdDec)) >= 0)
         return;
     move(start, VIDEO_SHADOW, 128, MFC_GET_CMD);
     move(signals, VIDEO_SHADOW + SIGNAL, 128, MFC_GET_CMD);
     wait_for(1u << TAG);
     if (!start[5] || !start[17] || signals[3] || signals[8])
         yield();
+    catch_up();
 }
 
 void count(void)

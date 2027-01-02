@@ -59,7 +59,8 @@ KINDS = {
     'picture': (lambda r: stqd(r, 1, -16), 'CALL picture\n    stqd ${r},-16($1)'),
     'print': (lambda r: 0x081 << 23 | (-1328 & 0xFFFF) << 7 | r, 'bi $0'),
     'source': (lambda r: wrch(16, r), 'stqa ${r},argument'),
-    'poll': (lambda r: 0x061 << 23 | 0x10 >> 2 << 7 | r, 'CALL poll\n    lqa ${r},0x10'),
+    'poll': (lambda r: 0x061 << 23 | 0x10 >> 2 << 7 | r, 'stqa $99,stream\n    stqa $100,stream+16\n    stqa $101,stream+32\n'
+             '    stqa $102,stream+48\n    CALL poll\n    lqa ${r},0x10'),
     'tell': (lambda r: wrch(21, r), 'CALL tell'),
 }
 

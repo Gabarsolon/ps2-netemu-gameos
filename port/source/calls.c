@@ -136,9 +136,9 @@ static void replaced(struct frame *f, u32 number)
         return;
     case 1: case 4:
         return;
-    case 29:                                                /* the emulator ends: 1 quit, 2 turn off, 3 reset, above 0x80 an error */
+    case 29:                                                /* the emulator ends: 2 Quit Game, 3 Reset Game, above 0x80 an error */
         LOG("the emulator ends with %u\n", (unsigned)r[3]);
-        end_run(r[3] == 3, r[3] == 3 ? "reset from the menu" : "quit from the menu");
+        end_run(r[3] == 3 ? AGAIN : r[3] == 1 ? XMB : MENU, "the emulator ends");
     case 30:                                                /* its menu gives a gamepad another number: from, to */
         pads_swap((u32)r[3], (u32)r[4]);
         r[3] = 0;

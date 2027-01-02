@@ -11,6 +11,7 @@
 #include <sys/sem.h>
 #include <sys/thread.h>
 #include "emu.h"
+#include "webman.h"
 
 #define DRIVE 0x0101000000000006ULL
 enum { SECTOR = 2048, PART = 16, PART_SIZE = PART * SECTOR, AHEAD = 12, MOST_PARTS = 64, NONE = -1 };
@@ -35,30 +36,10 @@ static u32 us(u64 since) { return (u32)((ticks() - since) * 10 / 798); }
 /* The XMB's profile for discs, 0x29, by way of webMAN's system call page. */
 #define DISC_PROFILE "/syscall.ps3?864|0x5004|0x29"
 
-/* Opens one of webMAN's pages. Returns when webMAN has done what the page is for. */
 s32 ask_webman(const char *page)
 {
-    char request[96], answer[512];
-    u32 length = (u32)snprintf(request, sizeof request, "GET %s HTTP/1.0\r\n\r\n", page);
-    struct { u8 length, family; u16 port; u32 address; u8 zero[8]; } to = {16, 2, 80, 0x7F000001, {0}};
-    struct { s64 seconds, us; } limit = {4, 0};
     u64 start = ticks();
-    s32 s, r;
-    { lv2syscall3(713, 2, 1, 0); s = (s32)p1; }
-    if (s < 0) {
-        LOG("webMAN: no socket: %x\n", (unsigned)s);
-        return s;
-    }
-    { lv2syscall5(711, s, 0xFFFF, 0x1006, PTR(&limit), sizeof limit); }    /* time limit for answers */
-    { lv2syscall3(702, s, PTR(&to), sizeof to); r = (s32)p1; }
-    if (r >= 0) {
-        { lv2syscall6(710, s, PTR(request), length, 0, 0, 0); r = (s32)p1; }
-        for (s32 n = r; n > 0;) {                           /* the call is done when the page ends */
-            lv2syscall6(707, s, PTR(answer), sizeof answer, 0, 0, 0);
-            n = (s32)p1;
-        }
-    }
-    { lv2syscall1(714, s); }
+    s32 r = webman_page(page);
     LOG("webMAN asked for %s: %x, %u us\n", page, (unsigned)r, (unsigned)us(start));
     return r < 0 ? r : 0;
 }
@@ -246,6 +227,8 @@ static int read_serial(char *serial, u32 size)
     return 0;
 }
 
+void drive_unlock(void) { ask_webman(DISC_PROFILE); }
+
 /* With a PS2 DVD in the drive: its path for the emulator. Otherwise 0, and the image file is used. */
 int drive_start(char *path, u32 size)
 {
@@ -265,7 +248,6 @@ int drive_start(char *path, u32 size)
     { lv2syscall4(600, DRIVE, 0, PTR(&handle), 0); if ((s32)p1) return 0; }
     { lv2syscall2(609, DRIVE, PTR(info)); if ((s32)p1) return 0; }
     sectors = U32(PTR(info) + 0x2C);
-    ask_webman(DISC_PROFILE);
     if (U32(PTR(info) + 0x30) != SECTOR || !sectors || !read_serial(serial, sizeof serial)) {
         sectors = 0;
         lv2syscall1(601, handle);

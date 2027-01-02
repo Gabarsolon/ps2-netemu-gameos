@@ -42,7 +42,7 @@ static u32 log_pause, pause_wanted;
  * interrupt_entry), and a write to the disk takes milliseconds. Before that they are written at once, for a crash. */
 enum { LOG_SIZE = 0x20000 };
 static char log_text[LOG_SIZE];
-static volatile u32 log_end, log_written, log_later;
+static volatile u32 log_end, log_written, log_later, log_thread_ended;
 
 void LOG(const char *format, ...)
 {
@@ -69,6 +69,8 @@ void LOG(const char *format, ...)
 static void log_write(u32 end)
 {
     u64 written;
+    if (end - log_written > LOG_SIZE)                       /* the disk was too slow: the oldest lines are gone */
+        log_written = end - LOG_SIZE;
     while (log_written != end) {
         u32 at = log_written % LOG_SIZE, n = end - log_written;
         if (n > LOG_SIZE - at)
@@ -91,6 +93,7 @@ static void log_thread(void *unused)
             log_write(end);
         end = next;
     }
+    log_thread_ended = 1;
     sysThreadExit(0);
 }
 
@@ -107,7 +110,9 @@ static void log_to_file(void)
     if (!log_later)
         return;
     log_later = 0;
-    sleep_us(150000);                                       /* log_thread ends */
+    /* Two writers would push log_written past the end, and then 4 GiB go to the disk. A busy disk can take long. */
+    while (!log_thread_ended)
+        sleep_us(10000);
     log_write(log_end);
 }
 
@@ -238,6 +243,10 @@ static void keep_log(void)
 
 #define COMMAND_FILE "/dev_hdd0/tmp/port.cmd"
 #define PROGRAM "/dev_hdd0/game/TESTHIM01/USRDIR/PORT.SELF"
+/* The list of games: the same program as EBOOT.BIN. That one is signed like a store application, and another program cannot start
+ * it, the XMB comes instead (measured). */
+#define LAUNCHER "/dev_hdd0/game/TESTHIM01/USRDIR/MENU.SELF"
+#define OLD_MENU "/dev_hdd0/game/TESTHIM01/USRDIR/port.menu"     /* tells the list to close GameOS's menu */
 static volatile u32 again, quick, set_up_done;
 
 static void clean_up(void)
@@ -267,10 +276,13 @@ static void clean_up(void)
     cards_save();
     stop_fault_reports();
     LOG("graphics: %x\n", (unsigned)graphics_close());
-    for (u32 n = 0; n < spus; n++) {
+    /* Only the ones that exist: the emulator asks for 7. With the seventh SPU in use, number 6 is one of the scheduler's, and the
+     * kernel crashes when a program wants to destroy it as a raw one (measured). */
+    for (u32 n = 0; n < RAW_SPUS && n < spus; n++) {
         lv2syscall1(161, n);
         LOG("SPU %u: %x\n", (unsigned)n, (unsigned)p1);
     }
+    give_spus_back();
     vector_mode(0);
     LOG("cleaned up\n");
 }
@@ -316,7 +328,7 @@ static void end_of_trial(void *unused)
             command = 'r';
         }
     }
-    again = (command | 0x20) == 'r';
+    again = (command | 0x20) == 'r' ? AGAIN : quit_wanted == 2 ? MENU : XMB;
     if (command >= 'a')
         quick = 1;
     if (!quick && pause_wanted)
@@ -339,8 +351,14 @@ void leave(const char *why)
 #ifdef CONSOLE
     clean_up();
     if (again) {
-        keep_log();
-        sysProcessExitSpawn2(PROGRAM, NULL, NULL, 0, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_64K);
+        s32 note;
+        if (again != MENU)
+            keep_log();
+        else if (system_menu && !sysLv2FsOpen(OLD_MENU, SYS_O_WRONLY | SYS_O_CREAT, &note, 0666, NULL, 0))
+            sysLv2FsClose(note);
+        LOG("next: %s\n", again == MENU ? LAUNCHER : PROGRAM);
+        sysProcessExitSpawn2(again == MENU ? LAUNCHER : PROGRAM, NULL, NULL, 0, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_64K);
+        LOG("it does not start\n");
     }
 #endif
     lv2syscall1(22, 1);
@@ -348,15 +366,15 @@ void leave(const char *why)
         ;
 }
 
-/* Ends the run without dumps and, when asked to, starts the program again. */
-void end_run(int restart, const char *why)
+/* Ends the run without dumps. Then comes the XMB, this program again, or the list of games. */
+void end_run(int next, const char *why)
 {
 #ifdef CONSOLE
-    again = restart;
+    again = (u32)next;
     quick = 1;
     log_pause = 0;
 #else
-    (void)restart;
+    (void)next;
 #endif
     leave(why);
 }
@@ -490,6 +508,7 @@ static void step(u32 code)
     if (code == cut_at)
         leave("cut");
 }
+static int from_drive = 1;
 #define STEP(code, ...) (step(code), emu(code, __VA_ARGS__), code_check())
 static void set_up(void)
 {
@@ -502,8 +521,14 @@ static void set_up(void)
     U64(0x933F80 + 0x1D8) = 1;
     U32(0x300334) = 1;
     LOG("set-up\n");
+#ifdef CONSOLE
+    if (from_drive)
+        drive_unlock();                     /* with 7 SPUs taken it does not work any more */
+    take_spus(5);
+#else
     lv2syscall2(169, 6, 5);
     LOG("  6 SPUs, 5 of them raw: %x\n", (unsigned)p1);
+#endif
     STEP(0x1139AC, 0, 0, 0, 0);
     for (u32 i = 0; i < 5; i++)
         STEP(0x11289C, program[i][0], program[i][1], 0, 0);
@@ -649,6 +674,7 @@ static void stage(u32 number)
 }
 
 /* The PS2 image to start: one line in this file, without /dev_hdd0. */
+/* What the launcher has written: the path of an image, or "drive". */
 static void read_disc_path(void)
 {
     s32 file;
@@ -659,8 +685,10 @@ static void read_disc_path(void)
     sysLv2FsRead(file, path, sizeof path - 1, &got);
     sysLv2FsClose(file);
     path[strcspn(path, "\r\n")] = 0;
-    if (path[0] == '/')
+    if (path[0] == '/') {
         strcpy(disc_image, path);
+        from_drive = 0;
+    }
 }
 
 int main(void)
@@ -703,8 +731,9 @@ int main(void)
     stage(4);
     set_up_done = 1;
     log_to_memory();
-    if (drive_start(disc_image, 256))
-        LOG("the game comes from the disc drive: %s\n", disc_image);
+    if (from_drive && !drive_start(disc_image, 256))
+        end_run(MENU, "no PS2 disc that can be read");
+    LOG("the game: %s\n", disc_image);
     cards_setup(disc_image);
     run_emulator();
     leave("end of what exists");

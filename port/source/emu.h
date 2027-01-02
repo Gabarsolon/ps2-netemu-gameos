@@ -16,7 +16,6 @@
 #define SOUND_BASE 0x88400000u
 #define RING_BASE 0x89000000u       /* 16 MiB of drawing data for VU1 */
 #define SOUND_READY 0x01000001u     /* first word of the sound program's record for a full buffer */
-#define SOUND_TAKEN 0x01000002u     /* the same, while GameOS plays it */
 #define SPU_SHADOW 0x7F000000u      /* SPUs without a raw SPU, see PLACE in tools/spuaddr.py */
 #define GS_BASE 0xB4000000u
 extern volatile u32 shutting_down;     /* set by clean_up in main.c, stops all threads of the emulator */
@@ -58,15 +57,17 @@ void unknown(const struct frame *f, const char *what, u32 number) __attribute__(
 
 void LOG(const char *format, ...);
 void leave(const char *why) __attribute__((noreturn));
-void end_run(int restart, const char *why) __attribute__((noreturn));    /* main.c */
+enum { XMB, AGAIN, MENU };                                  /* what comes next; MENU: the launcher's list of games */
+void end_run(int next, const char *why) __attribute__((noreturn));       /* main.c */
 u64 emu(u32 code, u64 a, u64 b, u64 c, u64 d);
 void flip_done(void);
 void sound_start(void);                                     /* sound.c */
 void sound_signal(u32 bits);
-void sound_played(u32 buffer, int last);
+void sound_played(u32 buffers, int dry);
 void audio_stop(void);
 void video_start(void);
 void video_state(void);
+void video_flush(void);
 void sound_state(void);
 void sound_stop(void);
 void graphics_open(void);
@@ -82,8 +83,12 @@ void note_status(u32 status);
 void handle_lost_interrupts(void);
 #define DRIVE_FOLDER "/DRIVE/"                              /* drive.c: a disc in the drive looks like a file in this folder */
 int drive_start(char *path, u32 size);
+void drive_unlock(void);
 void drive_stop(void);
 s32 ask_webman(const char *page);
+extern int seventh_spu;
+void take_spus(u32 raw);
+void give_spus_back(void);
 u32 gamepad_master(void);                                   /* kernel.c */
 s64 drive_read(u64 offset, void *at, s32 size);
 u64 drive_size(void);
@@ -119,7 +124,8 @@ void display_prepare(u32 room);                             /* 1 MiB that nothin
 u32 display_flip(u32 to, u32 offset);
 void display_save(void);
 extern volatile u32 clearing;                               /* calls.c: address in an SPU */
-extern volatile u32 quit_wanted;                            /* pads.c */
+extern volatile u32 quit_wanted;                            /* pads.c: 1 the XMB wants it, 2 the player */
+extern volatile u32 system_menu;                            /* pads.c: GameOS's own menu is open */
 void vector_mode(int like_ps2);                            /* kernel.c, console only */
 void patch_load(void);                                     /* patch.c */
 void patch_game(void);

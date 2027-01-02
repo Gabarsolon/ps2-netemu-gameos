@@ -12,7 +12,7 @@ that do not support PS2 discs.
 |---|---|---|
 | Richard Burns Rally (PAL) | image | menus, videos, driving at about 50 pictures per second |
 | Gran Turismo 4 (PAL) | image | races at 46 to 48 of 50 pictures per second, saving works |
-| Test Drive Unlimited (PAL) | burned DVD in the drive | intro, car rental, driving on the island |
+| Test Drive Unlimited (PAL) | burned DVD in the drive | intro video at full speed, car rental, driving on the island |
 
 ## Before you try it
 
@@ -37,19 +37,22 @@ No Sony files are included. You make `PORT.SELF` from the emulator of your own c
 
 ## Play
 
-- **From a disc:** put a PS2 DVD in and start the entry. Original pressed discs are not tested yet. PS2 CDs do not work.
-- **From an image:** write its path into `USRDIR/port.disc`, for example `/PS2ISO/My Game.iso` for `/dev_hdd0/PS2ISO/My Game.iso`.
-  A PS2 DVD in the drive wins over the image.
+The entry opens a list of games. X starts the chosen one, circle goes back to the XMB.
+
+- **From a disc:** put a PS2 DVD in and choose "Disc drive". Original pressed discs are not tested yet. PS2 CDs do not work.
+- **From an image:** the list shows every `.iso` file in `/dev_hdd0/PS2ISO`.
 - **Memory card:** every game gets its own, `/dev_hdd0/savedata/vmc/<name>.VM2`. The game offers to format it.
 - **Controllers:** the first one to press a button is controller 1. The emulator's menu can change the numbers.
 - **The PS button** opens and closes the emulator's menu. "Quit Game" there, or L1 + R1 + Select + Start for a second, goes back
-  to the XMB.
+  to the list.
 
 ## Known problems
 
 - The console can freeze while the program loads when an XMB plugin keeps asking Cobra for the list of processes. The automatic PS1
   switch of CRT Toolset 1.7.0 (`crt_ps1_auto.sprx`) does this every 5 seconds. Without it 300 starts out of 300 worked.
-- Small gaps in the sound, and videos that run too slowly.
+- The busiest scenes of a video skip about one picture in five. The sound stays in time.
+- The console sometimes freezes when a running game is ended from outside or with L1 + R1 + Select + Start. "Quit Game" has not
+  done this so far.
 
 ## Documents
 
@@ -85,3 +88,8 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/privscan.py <elf>` | instructions a GameOS process may not execute |
 
 No Sony files are included, and none may be committed.
+
+## Credits
+
+The list of games draws its text with FreeType. Portions of this software are copyright © The FreeType Project
+([freetype.org](https://www.freetype.org)). All rights reserved.

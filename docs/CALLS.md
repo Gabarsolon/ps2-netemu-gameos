@@ -89,12 +89,14 @@ share an SPU with a role that is idle during video.
   and takes it away again when fewer are. Raw SPUs come only from the 6 normal ones, so asking for 7 with any raw SPU is
   accepted but leaves one raw SPU missing. The choice is 7 normal threads, or 6 in total as soon as one is raw.
 - The emulator's main CPU code reaches into the SPUs directly, which needs raw SPUs. So the seventh does not help, unless
-  the kernel is patched.
+  the kernel's counts are changed. That works (**measured**, 2027-01-02): the port asks for 7 normal SPUs, changes the record at
+  `0x80000000003490A8` from "6 normal, 1 extra" to "7 normal, 0 extra", and asks again for 7 with 5 raw ones. At the end it puts
+  the counts back (`take_spus` and `give_spus_back` in `port/source/kernel.c`). Only memory is changed, not the flash.
 - The extra SPU also belongs to the system's security services. The PS3 developer wiki says that most of them stop
   working while Linux uses it.
 
-So the plan is 6 SPUs: 5 raw and 1 normal thread. The video decoder has to share an SPU, for example by swapping with a
-role through the emulator's own save and load code (`0x113108`, `0x1133ec`).
+So the port uses 7 SPUs: 5 raw ones and 2 normal threads, one for the sound program and one for the video decoder. When the kernel
+refuses the seventh, both programs share one SPU.
 
 **The eighth SPU is ruled out.** Forum reports conflict on whether it can be switched on, but Linux still saw 7 after
 the setting was changed, and a chip that marks it as defective ignores the setting. The setting is in the system
@@ -325,8 +327,8 @@ work, and larger reads end with `80010001`. So the cache gets smaller (down to 5
 The meaning of `0x29` comes from Cobra's source ("current 0x29 profile"). The emulator asks for one sector at a time. `drive.c` reads
 ahead into a cache, and the other tasks run while one waits, on the event of the original's disk driver (`0x40000000`).
 
-With a PS2 DVD in the drive (Cobra's disc type `ff61`) the port starts it, otherwise the image named in `port.disc`. PS2 CDs are not
-supported yet.
+`port.disc` holds the choice made in the list: `drive` or the path of an image. The list shows the disc type that Cobra reports
+(`ff61` is a PS2 DVD). PS2 CDs are not supported yet.
 
 ### Gamepads and the menus
 - The emulator's menu reads the same records as the game. A byte at `0x1a` of a record opens it. The original sets it from the
@@ -341,6 +343,10 @@ supported yet.
   on behind it. `ATTRIBUTE` 0x10 in PARAM.SFO changes nothing. **Assumed:** the menu needs an SPU, and the port holds six of them,
   five as raw SPUs that GameOS cannot interrupt. The reports go on. Call 509 with the XMB's process ID gives the gamepads back.
   Only the XMB may make this call, so the port asks webMAN for it.
+- **Measured (2027-01-02):** GameOS opens that hidden menu only in some runs. When it does, the menu is still open after the game and
+  covers the list, and GameOS tells the new program nothing about it. A press of the PS button closes it. So the port leaves the
+  file `port.menu`, and the list has webMAN press the button. GameOS also draws its menu into the program's own pictures and leaves
+  them black, so the list fills them again afterwards.
 - "Reassign the Controller" calls `0xbcb98`, which swaps two records and then sets the lights through the emulator's own USB code
   (`0xd0844`, `0xd0920`, `0xd09fc`). That waits for ever and takes so much time that webMAN hardly answers. The port makes the swap.
   "Turn Off the Controller" (`0xba970`) leads to the same code and does nothing now.
@@ -359,5 +365,24 @@ supported yet.
   walks the kernel's table of processes without a lock. **Assumed:** it meets a process that is only half set up or already gone.
 
 ### Known faults
-Small gaps in the sound, more during videos. Videos run at about half to three quarters of their speed while the decoder and
-the sound program share one SPU.
+- The console sometimes freezes at the end of a run that is broken off (command file, 3 of about 7 times on 2027-01-02). The port's own clean-up is
+  complete by then, and webMAN answers for some seconds more. The reason is not known. "Quit Game" has not done it so far.
+- When the emulator gives up inside an interrupt handler, call 161 for that SPU never returns.
+
+### The video decoder's messages
+Measured on 2027-01-02 with the intro of Test Drive Unlimited: 675 pictures, 27 s, on average 31 KB each, 14 KB of that padding.
+- The game's library reads padding and skipped pictures byte by byte with command 4 of the decoder. Each one was a message to the
+  SPU and back, 1.9 to 3 µs. Above about 1.3 µs the library never catches up once it is late: it then shows one new picture every
+  1.4 s and the sound repeats its buffer. More SPU time does not help, the decoder works for an eighth of the time.
+- **Messages:** the SPU writes each answer as whole lines of 128 bytes with `PUTLLC` and watches for commands with `GETLLAR`
+  (`port/spu/video.c`). The line with the results has to go first, because the library reads the result before the counter.
+- **Look-ahead:** with each answer to command 4 go the next 64 bits of the stream. `port/source/ipu.S` answers the following
+  commands 4 on the main CPU and sends the sum of the bits with the next message. `tools/merge.py` puts this code at `0x17000`, where
+  the emulator's old kernel has page table code that never runs here.
+- The position and control registers must stay live: at the start of a stream the library reads them until the input buffer fills.
+- After a write the generated code expects the address of the PS2 memory in `r0`, `2 << 29` here (the original has `2 << 32`).
+- **Result:** the whole film in 27 s, no repeats in the sound, 20 to 25 new pictures per second.
+
+### The log
+Writing the log to the hard disk from two threads at once once produced a file of 4 GB when the disk was slow. Now the end of a run
+waits for the log thread.

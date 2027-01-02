@@ -44,6 +44,61 @@ s32 with_small_pages(s32 (*open)(void))
     return r;
 }
 
+/* The seventh SPU. The kernel counts 6 normal ones and 1 extra, and gives out the extra one only to a program that wants 7 normal
+ * ones and no raw ones (read: 0x4ade0, 0x38328). So the port asks for 7 normal ones, counts the extra one as normal and then asks
+ * for 7 with 5 raw ones. At the end it goes back, or GameOS would miss it. Words of the record: normal, extra, in use, raw. */
+#define SPU_RECORD (KERNEL + 0x3490A8)
+#define SIX_AND_ONE 0x0000000600000001ULL
+#define SEVEN 0x0000000700000000ULL
+int seventh_spu;                            /* the port has it */
+
+static s32 want_spus(u32 all, u32 raw) { lv2syscall2(169, all, raw); return (s32)p1; }
+
+static void log_spus(u64 record, const char *when, s32 r)
+{
+    LOG("  SPUs %s: %x; %llx %llx %llx\n", when, (unsigned)r, (unsigned long long)peek(record), (unsigned long long)peek(record + 8),
+        (unsigned long long)peek(record + 16));
+}
+
+void take_spus(u32 raw)
+{
+    u64 record = peek(SPU_RECORD), counts = record >> 60 == 8 ? peek(record) : 0;
+    s32 r = -1;
+    if (counts == SIX_AND_ONE || counts == SEVEN) {
+        log_spus(record, "before", 0);
+        r = want_spus(7, 0);
+        log_spus(record, "7 normal", r);
+        if (!r) {
+            poke(record, SEVEN);
+            r = want_spus(7, raw);
+            log_spus(record, "7 with raw", r);
+            if (r) {
+                poke(record, SIX_AND_ONE);
+                log_spus(record, "back", want_spus(6, 0));
+            }
+        }
+    }
+    seventh_spu = !r;
+    if (r)
+        LOG("  6 SPUs: %x\n", (unsigned)want_spus(6, raw));
+}
+
+/* After the SPU threads are gone: takes SPU 6 out of the scheduler. The number of raw SPUs stays as it is, like after every run
+ * with 6. */
+void give_spus_back(void)
+{
+    u64 record = peek(SPU_RECORD);
+    if (!seventh_spu)
+        return;
+    log_spus(record, "at the end", 0);
+    poke(record, SIX_AND_ONE);
+    s32 r = want_spus(6, (u32)peek(record + 8));
+    if (r)
+        poke(record, SEVEN);
+    log_spus(record, "6 again", r);
+    seventh_spu = 0;
+}
+
 /* Shows part of the local store of a raw SPU to the graphics chip. */
 s32 map_local_store(u32 context, u32 io, u32 address, u32 size, u64 flags)
 {

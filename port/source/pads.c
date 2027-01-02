@@ -87,6 +87,7 @@ static void swap_players(void)
 
 volatile u32 quit_wanted;                       /* main.c ends the run */
 static volatile u32 menu_open;
+volatile u32 system_menu;                       /* GameOS's own menu is open behind the game */
 
 static void xmb_event(u64 status, u64 value, void *unused)
 {
@@ -95,7 +96,7 @@ static void xmb_event(u64 status, u64 value, void *unused)
     if (status == SYSUTIL_EXIT_GAME)
         quit_wanted = 1;
     if (status == SYSUTIL_MENU_OPEN || status == SYSUTIL_MENU_CLOSE)
-        menu_open = status == SYSUTIL_MENU_OPEN;
+        system_menu = menu_open = status == SYSUTIL_MENU_OPEN;
 }
 
 /* A thread of its own: in the gamepad thread these calls stopped the buttons. */
@@ -231,14 +232,14 @@ static void pad_thread(void *nothing)
                     menu_player = (u32)player[n];
                     menu_until = __builtin_ppc_get_timebase() + 79800000 / 5;
                 }
-                /* Select, Start, L1 and R1 for one second: back to the XMB. */
+                /* Select, Start, L1 and R1 for one second: back to the list of games. */
                 if (!player[n] && (button[2] & 9) == 9 && (button[3] & 0xC) == 0xC)
                     held = held ? held : __builtin_ppc_get_timebase();
                 else if (!player[n])
                     held = 0;
             }
             if (!player[n] && held && __builtin_ppc_get_timebase() - held > 79800000)
-                quit_wanted = 1;
+                quit_wanted = 2;
             u32 want = (u32)to[MOTORS] << 8 | to[MOTORS + 1];
             if (want != motors[n]) {
                 padActParam motor = {.small_motor = (u8)(want >> 8), .large_motor = (u8)want};

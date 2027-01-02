@@ -117,17 +117,18 @@ void sound_start(void)
     U32(SPU_SHADOW + 0x1ABA0) = SOUND_READY;
     U32(SPU_SHADOW + 0x44014) = 1;                          /* the message that the start function waits for */
     U32(SPU_SHADOW + 0x44004) = 0x1234;
+    U32(SPU_SHADOW + 0x54080 + 4) = (u32)seventh_spu;       /* CLOCK in spu/common.h: the decoder has an SPU of its own */
     emu(0x1FF18, 0, 0, 0, 0);
     start(&sound, SPU_SHADOW, LOADED, ENTRY);
 }
 
 /* Tells the sound program that the audio chip is done with a buffer. Its main loop (0x8ec) reads signal register 2 for this,
  * which GameOS can write for an SPU thread. One bit per buffer (0x9ad0) says that it is free, 0x80000 asks for the next, and 8 says that the
- * chip has run dry: then the program hands over two again (0xa080). */
-void sound_played(u32 buffer, int last)
+ * chip has run dry: then the program hands over two again (0xa080). `buffers` has one bit for each. */
+void sound_played(u32 buffers, int dry)
 {
     static u32 told;
-    s32 r = sysSpuThreadWriteSignal(sound.thread, 1, 0x10000000u << buffer | (last ? 8 : 0x80000));
+    s32 r = sysSpuThreadWriteSignal(sound.thread, 1, buffers << 28 | (dry ? 8 : 0x80000));
     if (r || !told++)
         LOG("  sound buffer played: %x\n", (unsigned)r);
 }
@@ -153,6 +154,24 @@ void video_start(void)
     start(&video, VIDEO, 0x3E000, VIDEO_ENTRY);
 }
 
+/* What the main CPU has read ahead (ipu.S) goes to the decoder before the emulator's slow path touches its registers. */
+void video_flush(void)
+{
+    extern volatile u32 ipu_ahead[32];
+    volatile u32 *record = (volatile u32 *)(uintptr_t)(u32)U64(EMU_TOC - 29136);    /* number of the last message, state */
+    u32 bits = ipu_ahead[4];
+    if (!bits)
+        return;
+    while (*(volatile u32 *)(uintptr_t)(VIDEO + 0x70) != record[0])
+        ;
+    ipu_ahead[4] = 0;
+    record[1] = record[8] = 0;
+    U64(VIDEO + 0x10) = (u64)(4u << 28 | bits) << 32;
+    record[0]++;
+    while (*(volatile u32 *)(uintptr_t)(VIDEO + 0x70) != record[0])
+        ;
+}
+
 /* Test help for the end of a run: the programs' local stores go to /dev_hdd0/tmp/port_spu5.bin and port_spu6.bin. */
 static void save(struct program *p, const char *path)
 {
@@ -175,6 +194,10 @@ void video_state(void)
     const volatile u32 *c = (const volatile u32 *)(uintptr_t)(VIDEO + 0x54040);
     LOG("  video decoder: %s, %u commands, %u control, %u signals, %u pauses, %u rounds; done %x\n", video.ended ? "ended" : "there",
         (unsigned)c[0], (unsigned)c[1], (unsigned)c[2], (unsigned)c[3], (unsigned)c[4], (unsigned)U32(VIDEO + 0x70));
+    LOG("  decoder kinds: %u %u %u %u %u %u %u %u %u %u, last %x, at work %u ms, waited %u ms, ahead %u not %u\n", (unsigned)c[8], (unsigned)c[9],
+        (unsigned)c[10], (unsigned)c[11], (unsigned)c[12], (unsigned)c[13], (unsigned)c[14], (unsigned)c[15], (unsigned)c[16],
+        (unsigned)c[17], (unsigned)c[7], (unsigned)(c[5] / 79800), (unsigned)(c[6] / 79800),
+        (unsigned)c[25], (unsigned)c[24]);
 }
 
 void sound_state(void)
@@ -184,10 +207,19 @@ void sound_state(void)
     save(&video, "/dev_hdd0/tmp/port_spu6.bin");
 }
 
+static void stop(struct program *p)
+{
+    if (!p->thread)
+        return;
+    s32 a = p->ended ? 0 : sysSpuThreadGroupTerminate(p->group, 0);
+    for (u32 i = 0; i < 100 && !p->ended; i++)              /* wait_for_end */
+        sleep_us(1000);
+    s32 b = sysSpuThreadGroupDestroy(p->group);
+    LOG("SPU thread \"%s\" stops: %x %x\n", p->name, (unsigned)a, (unsigned)b);
+}
+
 void sound_stop(void)
 {
-    if (video.thread && !video.ended)
-        LOG("video decoder stops: %x\n", (unsigned)sysSpuThreadGroupTerminate(video.group, 0));
-    if (sound.thread && !sound.ended)
-        LOG("sound SPU thread stops: %x\n", (unsigned)sysSpuThreadGroupTerminate(sound.group, 0));
+    stop(&video);
+    stop(&sound);
 }

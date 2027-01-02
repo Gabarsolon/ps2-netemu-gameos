@@ -7,7 +7,8 @@
 #include "emu.h"
 
 #define RECORD(n) (SPU_SHADOW + 0x40210 + (n) * 32)    /* SOUND_READY, then the page of the buffer << 12 | 2 */
-enum { BUFFERS = 0x88400000, BLOCKS = 8, SAMPLES = 256, AHEAD = 3 };
+enum { BUFFERS = 0x88400000, BLOCKS = 8, SAMPLES = 256, AHEAD = 4,
+       CLOCK = 0x54080 };                           /* the same as in spu/common.h */
 
 static volatile u32 opened;
 static u32 port;
@@ -25,7 +26,7 @@ void audio_stop(void)
 static void audio_thread(void *nothing)
 {
     (void)nothing;
-    u32 filled = 0, played = 0, silent = 0, loud = 0, next = 0, of[BLOCKS] = {0};
+    u32 filled = 0, played = 0, silent = 0, loud = 0, next = 0, idle = 0;
     audioPortParam param = {.numChannels = AUDIO_PORT_2CH, .numBlocks = BLOCKS};
     audioPortConfig config;
     s32 a = audioInit(), b = audioPortOpen(&param, &port), c = audioGetPortConfig(port, &config), d = audioPortStart(port);
@@ -40,22 +41,18 @@ static void audio_thread(void *nothing)
         sleep_us(1000);
         if (!opened)
             sysThreadExit(0);
+        U32(SPU_SHADOW + CLOCK) = (u32)__builtin_ppc_get_timebase();
         for (u32 now = (u32)*position % BLOCKS; reading != now; reading = (reading + 1) % BLOCKS) {
             memset(block + reading * SAMPLES * 2, 0, SAMPLES * 2 * sizeof(f32));    /* or it would be heard again */
             silent += !(filled >> reading & 1);
             filled &= ~(1u << reading);
-            if (of[reading]) {                              /* played: the sound program may fill that buffer again */
-                U32(RECORD(of[reading] - 1)) = 0;
-                u32 buffer = of[reading] - 1, others = 0;
-                of[reading] = 0;
-                for (u32 i = 0; i < BLOCKS; i++)
-                    others += of[i] != 0;
-                sound_played(buffer, !others);              /* what the interrupt of the audio chip leads to */
-            }
             if ((reading + 1) % BLOCKS == writing)          /* the emulator is late: leave it some room again */
                 writing = (writing + AHEAD) % BLOCKS;
         }
-        while (U32(RECORD(next)) == SOUND_READY && (writing + 1) % BLOCKS != reading) {
+        /* The sound program gets its buffer back as soon as the data is here. It has only four, and throws samples away when none
+         * is free. When nothing is taken here, its buffers fill up and it slows down a little by itself. */
+        u32 taken = 0, buffers = 0;
+        while (U32(RECORD(next)) == SOUND_READY && (writing - reading) % BLOCKS <= AHEAD) {
             f32 *to = block + writing * SAMPLES * 2;
             u32 buffer = U32(RECORD(next) + 4) >> 12 & 7;   /* 4: silence */
             const s16 *from = (const s16 *)(uintptr_t)(BUFFERS + buffer * 0x1000);
@@ -65,15 +62,20 @@ static void audio_thread(void *nothing)
                     *to++ = from[i + 64] * (1.0f / 32768);
                     loud += from[i] > 500;
                 }
-            U32(RECORD(next)) = SOUND_TAKEN;
-            of[writing] = next + 1;
+            U32(RECORD(next)) = 0;
+            buffers |= 1u << next;
+            taken++;
             next = (next + 1) & 3;
             filled |= 1u << writing;
             writing = (writing + 1) % BLOCKS;
             played++;
         }
+        idle = taken ? 0 : idle + 1;
+        if (taken || (idle % 12 == 0 && (writing - reading) % BLOCKS <= AHEAD))
+            sound_played(buffers, taken != 1);              /* what the interrupt of the audio chip leads to */
         if (round % 4000 == 0)
-            LOG("  audio: %u blocks, %u silent, %u loud samples\n", (unsigned)played, (unsigned)silent, (unsigned)loud), video_state();
+            LOG("  audio: %u blocks, %u silent, %u loud samples; %u turns, %u ms late\n", (unsigned)played, (unsigned)silent, (unsigned)loud,
+                (unsigned)U32(SPU_SHADOW + CLOCK + 16), (unsigned)(U32(SPU_SHADOW + CLOCK + 24) / 79800)), video_state();
     }
 }
 

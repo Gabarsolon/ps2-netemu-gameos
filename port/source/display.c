@@ -126,10 +126,6 @@ static void display_thread(void *unused)
         if (wanted != done && U32(SCREEN + 0x10)) {
             done = wanted;
             configure(U32(SCREEN + 0x10), U32(SCREEN + 0x14));
-            for (u32 i = 0; i < PICTURES_HELD; i++)         /* test help: a bar beside the PS2's picture */
-                for (u32 y = 0; y < 720; y++)
-                    for (u32 x = 0; x < 100; x++)
-                        U32(0xC0000000 + FIRST + i * NEXT + y * PITCH + x * 4) = 0xFF8000;
         }
         int flipped = 0, blanked = 0;
         for (u32 n = 0; n < 2; n++) {

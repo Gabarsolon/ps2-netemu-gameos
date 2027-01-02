@@ -9,6 +9,8 @@
 #endif
 #define VIDEO_BUSY 0x54020u                 /* in the decoder's shadow: not 0 while it has work left but not the SPU */
 #define SIGNAL 0x54000u                     /* line with its first signal register, at +0xc */
+#define CLOCK 0x54080u                     /* in the sound program's: the main CPU's clock, new every millisecond; then 1 if
+                                             * the decoder has an SPU of its own */
 #define TAG 31
 
 static inline void wait_for(unsigned tags)
