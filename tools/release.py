@@ -21,6 +21,7 @@ import tempfile
 import zipfile
 
 import package as app
+from package import yes
 
 ROOT, OUT = app.ROOT, os.path.join(app.ROOT, "out")
 NAME = "ps2-netemu-gameos"
@@ -55,14 +56,6 @@ def choice(title, *options):
             raise ValueError("Type a number from 1 to %d." % len(options))
         return int(text)
     return question("Number", "1", check)
-
-
-def yes(text):
-    def check(t):
-        if t.lower() not in ("yes", "y", "no", "n"):
-            raise ValueError("Type yes or no.")
-        return t.lower()
-    return question(text + " (yes/no)", None, check)[0] == "y"
 
 
 # ---- the repository ----

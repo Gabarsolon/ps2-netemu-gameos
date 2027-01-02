@@ -3,8 +3,9 @@
 Usage: python package.py [--elf <ps2_netemu.elf>] [--sdk <folder of the PS3 SDK>] [--title <name>] [--version <01.00>]
                          [--icon <ICON0.PNG>] [--out <file.pkg>] [--ninja <path>] [--yes]
 
-It asks for everything that is not given. Enter keeps the answer in brackets, which is the one of the last time. --yes takes
-all of these without asking. Then it compiles the port, makes PORT.SELF with build.py, signs everything and packs it.
+It asks for everything that is not given. Enter keeps the answer in brackets: the one of the last time, and for the version the
+next one. --yes takes all of these without asking, and replaces a package with the same name. Then it compiles the port, makes
+PORT.SELF with build.py, signs everything and packs it.
 Needs Python 3, CMake, Ninja and the PS3 SDK.
 
 The package contains Sony's emulator. It is for your own console only: do not publish it or pass it on.
@@ -132,6 +133,23 @@ def answer(question, given, default, check, ask):
     return answer(question, default, None, check, False)
 
 
+def yes(text, default=None):
+    def check(t):
+        if t.lower() not in ("yes", "y", "no", "n"):
+            raise ValueError("Type yes or no.")
+        return t.lower()
+    return answer(text + " (yes/no)", None, default, check, True)[0] == "y"
+
+
+def next_version(version):
+    """What to suggest after this version was made."""
+    try:
+        n = int(check_version(version).replace(".", "")) + 1
+    except ValueError:
+        return "01.00"
+    return "%02d.%02d" % divmod(min(n, 9999), 100)
+
+
 def param_sfo(title, version):
     """The title data for the XMB."""
     text = {"APP_VER": (version, 8), "CATEGORY": ("HG", 4), "LICENSE": ("Homebrew. Not made or supported by Sony.", 512),
@@ -215,13 +233,16 @@ def pack(tools, app, names, package):
         if not os.path.isfile(os.path.join(app, name)) or not os.path.getsize(os.path.join(app, name)):
             sys.exit(name + " was not made")
     os.makedirs(os.path.dirname(package), exist_ok=True)
-    new = package + ".new"
+    new = app + ".pkg"
     tools.run("pkg", "--contentid=" + CONTENT, app, new)
     listed = tools.run("pkg", "--list", new)
     missing = [n for n in names if os.path.basename(n) not in listed]
     if missing:
         sys.exit("The package has no %s:\n%s" % (", ".join(missing), listed))
-    os.replace(new, package)
+    try:
+        shutil.copyfile(new, package)
+    except PermissionError:
+        sys.exit("%s is in use by another program." % package)
 
 
 def main():
@@ -232,19 +253,30 @@ def main():
     ask = "--yes" not in args
     if [a for a in args if a != "--yes"]:
         sys.exit(__doc__)
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     last = last_answers()
     source = answer("Your decrypted ps2_netemu (ELF)", given["elf"], last.get("elf"), check_elf, ask)
     sdk = answer("Folder of the PS3 SDK", given["sdk"], last.get("sdk") or os.environ.get("PS3DK"), check_sdk, ask)
     title = answer("Name on the XMB", given["title"], last.get("title", TITLE), check_title, ask)
-    version = answer("Version", given["version"], last.get("version", "01.00"), check_version, ask)
+    version = answer("Version", given["version"], next_version(last.get("version", "")), check_version, ask)
     icon = answer("Icon, PNG of 320x176", given["icon"], last.get("icon", ICON), check_icon, ask)
     package = answer("Package", given["out"], os.path.join(ROOT, "out", "PS2GAMEOS-full-%s.pkg" % version), check_out, ask)
+    while ask and os.path.exists(package) and not yes("%s exists already. Replace it?" % package):
+        package = answer("Package", None, None, check_out, True)
     ninja = shutil.which("ninja")
     ninja = answer("Ninja", given["ninja"], ninja or last.get("ninja"), check_ninja, ask and not ninja)
-    print("Title ID: %s (fixed)" % ID)
-    os.makedirs(os.path.dirname(LAST), exist_ok=True)
-    with open(LAST, "w", encoding="utf-8") as f:
-        json.dump({"elf": source, "sdk": sdk, "title": title, "version": version, "icon": icon, "ninja": ninja}, f, indent=1)
+    print("\n  name     %s\n  version  %s\n  title ID %s (fixed)\n  icon     %s\n  emulator %s\n  package  %s" % (
+        title, version, ID, icon, source, package))
+    if ask and not yes("Make this package?", "yes"):
+        print("Nothing was made.")
+        return
+
+    def remember(made):
+        os.makedirs(os.path.dirname(LAST), exist_ok=True)
+        with open(LAST, "w", encoding="utf-8") as f:
+            json.dump({"elf": source, "sdk": sdk, "title": title, "version": made, "icon": icon, "ninja": ninja}, f, indent=1)
+    remember(last.get("version", ""))       # a build that fails does not use up its version
 
     with tempfile.TemporaryDirectory() as folder:
         tools = Tools(sdk)
@@ -255,9 +287,13 @@ def main():
         run(sys.executable, os.path.join(HERE, "build.py"), source, os.path.join(app, "USRDIR"),
             "--port", os.path.join(folder, "port.elf"), "--make-self", tools.path("make_self"), env=tools.env)
         pack(tools, app, names + ["USRDIR/PORT.SELF"], package)
+    remember(version)
     print("done: %s, %.1f MB, version %s" % (package, os.path.getsize(package) / 1e6, version))
     print("It contains Sony's emulator: for your own console only.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")

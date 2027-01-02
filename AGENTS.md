@@ -48,7 +48,7 @@ what has become wrong. Details about the emulator and GameOS go to `docs/CALLS.m
 - `port/source` is the process, `port/spu` the code added to the two SPU programs, and `port/launcher` the list of games.
   `tools/merge.py` joins the emulator and the port. `test/` has small programs that each answer one question.
 - `tools/package.py` (or `tools/make-pkg.bat`) makes one package with everything for the user's own console. It asks for the
-  name, the version and the rest; `--yes` takes the last answers. The result in `out/` holds Sony's emulator: never publish or
+  name, the version and the rest; `--yes` takes the suggested answers. The result in `out/` holds Sony's emulator: never publish or
   commit it. The title ID stays TESTHIM01, because the programs have their folder's name compiled in.
 - `tools/release.py` (or `tools/make-release.bat`) makes a GitHub release. The user runs it. It builds the zip from the commit, and
   it refuses files with Sony's emulator inside; keep that check. `--dry-run` shows everything and publishes nothing.
