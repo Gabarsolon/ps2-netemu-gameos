@@ -128,6 +128,10 @@ The user wants short test cycles: "improve times without downgrading quality". T
 6. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`. Run `recover` and
    `restart` without a time limit: stopped halfway, they leave the plug off.
 
+Without the capture card (a CRT on AV MULTI OUT), webMAN saves the XMB's own picture:
+`/xmb.ps3$screenshot?/dev_hdd0/tmp/x.bmp`. A black picture there means that the XMB hangs. The list writes `/dev_hdd0/tmp/menu.log`, so a
+missing "the list starts" means that it never ran.
+
 When a program hangs but webMAN still answers, save the kernel's memory before anything else: `/dump.ps3?lv2` writes
 `/dev_hdd0/dump_lv2.bin`. Compare its threads with a dump of the healthy console (`local/alive.py`).
 

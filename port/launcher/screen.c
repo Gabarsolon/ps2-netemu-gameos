@@ -75,13 +75,19 @@ static void *host;
 static u32 *buffer[BUFFERS], back;
 
 /* Without a screen there is only a file to say why. */
-static int fail(const char *what, s32 r)
+static void note(const char *how, const char *what, s32 a, s32 b)
 {
-    FILE *f = fopen("/dev_hdd0/tmp/menu.log", "w");
+    FILE *f = fopen("/dev_hdd0/tmp/menu.log", how);
     if (f) {
-        fprintf(f, "no screen: %s: %x\n", what, (unsigned)r);
+        fprintf(f, "%s: %x %x\n", what, (unsigned)a, (unsigned)b);
         fclose(f);
     }
+}
+
+static int fail(const char *what, s32 r)
+{
+    note("a", "no screen", r, 0);
+    note("a", what, r, 0);
     return -1;
 }
 
@@ -91,6 +97,7 @@ int screen_open(void)
     videoResolution size;
     videoConfiguration set;
     s32 r;
+    note("w", "the list starts", 0, 0);
     host = memalign(HOST, HOST);
     if (!host || (r = rsxInit(&context, 0x10000, HOST, host)) || !context)
         return fail("rsxInit", host ? r : -1);
@@ -101,6 +108,9 @@ int screen_open(void)
     }
     if ((r = videoGetResolution(state.displayMode.resolution, &size)))
         return fail("videoGetResolution", r);
+    note("a", "TV: resolution, aspect", state.displayMode.resolution, state.displayMode.aspect);
+    note("a", "TV: lines or fields, rates", state.displayMode.scanMode, state.displayMode.refreshRates);
+    note("a", "picture", size.width, size.height);
     memset(&set, 0, sizeof set);
     set.resolution = state.displayMode.resolution;
     set.format = VIDEO_BUFFER_FORMAT_XRGB;
@@ -118,6 +128,7 @@ int screen_open(void)
     }
     gcmResetFlipStatus();
     r = page_open(size.width, size.height, state.displayMode.aspect != VIDEO_ASPECT_4_3);
+    note("a", "fonts", r, 0);
     return r ? fail("page", r) : 0;
 }
 
@@ -137,11 +148,15 @@ void screen_show(void)
     gcmSetWaitFlip(context);
     for (u32 i = 0; i < 500 && gcmGetFlipStatus(); i++)
         usleep(200);
+    static u32 pictures;
+    if (++pictures == 1 || pictures == 300)
+        note("a", "pictures shown, last one still waits", (s32)pictures, (s32)gcmGetFlipStatus());
     back = (back + 1) % BUFFERS;
 }
 
 void screen_close(void)
 {
+    note("a", "the list ends", 0, 0);
     gcmSetWaitFlip(context);
     rsxFinish(context, 1);
 }

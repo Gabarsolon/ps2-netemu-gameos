@@ -317,6 +317,10 @@ The port boots a PS2 disc image on a 4.93 CEX console, and the game runs at abou
   `0x4E924 = 0x80000000 | context << 8 | 0xf` (`0xf`: the one queued last). It uses output 1 only. The context is the
   handle xor `0x55555555`. The XMB has context 0, so a program's first context is 1.
 - The emulator chooses its mode from the TV's abilities at `*(0x74DBD0) + 0x1C` (read): `0x200` is 720p at 50 Hz, `0x1000` at 60 Hz.
+- **CRT TVs (modes read; 576i measured on 2027-01-02 on a CRT at AV MULTI OUT):** the port used to offer 720p only, whatever the XMB was set to. The emulator's ten modes (`0x1173d4`) are
+  0: 480i, 1: 480p, 2: 576i, 3: none, 4 and 5: 720p at 60 and 50 Hz, 6 to 9: 1080. Modes 0 and 2 are 640 or 720 wide. In the TV's
+  abilities the low four bits stand for 480 lines and the next four for 576. `0x11` counts as `0x50`, so `0x55` is the value
+  for a TV with both. Now the port takes these when the XMB itself has 480 or 576 lines, and 720p otherwise.
 - The capture card mutes its picture at every mode change. A black capture alone proves nothing.
 - Reading the chip's display registers with the hypervisor peek of webMAN's system call page crashes the console.
 
@@ -432,6 +436,7 @@ ahead into a cache, and the other tasks run while one waits, on the event of the
   Cobra for the list of processes every 5 seconds. In a loop the port froze after 15 to 25 starts with the plugin. Without it 300
   starts in a row worked. **Read** (in the source of PS3HEN, which has the same function as Cobra): `ps3mapi_get_all_processes_pid`
   walks the kernel's table of processes without a lock. **Assumed:** it meets a process that is only half set up or already gone.
+  Another sign of it (assumed, seen once): the XMB stays black while it starts the list, and webMAN still answers.
 
 ### Known faults
 - When the emulator gives up inside an interrupt handler, call 161 for that SPU never returns.

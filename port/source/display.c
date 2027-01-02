@@ -25,16 +25,41 @@ void display_mode_changed(void)
     wanted++;
 }
 
+/* Bits of what the TV can show, as the emulator keeps them. With the two small modes of one kind alone (0x11) it would take 576
+ * lines for everything, with 0x55 each game gets its own. */
+enum { CAN_480 = 5, CAN_576 = 0x50, CAN_720P_50 = 0x200, CAN_720P_60 = 0x1000 };
+static u32 tv_can = CAN_720P_50 | CAN_720P_60;
+
+/* When the XMB has 480 or 576 lines, as on a CRT TV, the games have them too. Everything else gets 720p. */
+static void choose_modes(void)
+{
+    videoState state;
+    s32 r = videoGetState(0, 0, &state);
+    u32 now = state.displayMode.resolution;
+    if (!r && (now == VIDEO_RESOLUTION_480 || now == VIDEO_RESOLUTION_576)) {
+        tv_can = now == VIDEO_RESOLUTION_480 ? CAN_480 : CAN_576;
+        if (videoGetResolutionAvailability(0, VIDEO_RESOLUTION_480, VIDEO_ASPECT_AUTO, 0) == 1)
+            tv_can |= CAN_480;
+        if (videoGetResolutionAvailability(0, VIDEO_RESOLUTION_576, VIDEO_ASPECT_AUTO, 0) == 1)
+            tv_can |= CAN_576;
+    }
+    LOG("  TV: the XMB has resolution %x, games get %x\n", (unsigned)now, (unsigned)tv_can);
+}
+
 static s32 configure(u32 width, u32 height)
 {
-    static u32 now;
+    static u32 now, now_width;
     videoState state;
     videoConfiguration config;
     u32 best = height == 480 ? VIDEO_RESOLUTION_480 : height == 576 ? VIDEO_RESOLUTION_576 : VIDEO_RESOLUTION_720;
-    if (best == now)                                        /* setting it again would blank the TV for a second */
+    s32 r = 0;
+    if (best == now && width == now_width)
         return 0;
+    now_width = width;
+    if (best == now)                                        /* setting it again would blank the TV for a second */
+        goto pictures;
     now = best;
-    s32 r = videoGetState(0, 0, &state);
+    r = videoGetState(0, 0, &state);
     LOG("  TV: state %x, %u, resolution %x aspect %x rates %x\n", (unsigned)r, state.state, state.displayMode.resolution,
         state.displayMode.aspect, state.displayMode.refreshRates);
     memset(&config, 0, sizeof config);
@@ -46,8 +71,11 @@ static s32 configure(u32 width, u32 height)
     LOG("  TV: %ux%u, resolution %x: %x\n", (unsigned)width, (unsigned)height, (unsigned)best, (unsigned)r);
     for (u32 head = 0; head < 2; head++)
         graphics_attribute(0x101, head, 2, 0, 0);           /* show pictures at the blank */
+pictures:;
+    /* A TV mode with 480 or 576 lines is 720 wide. A picture of 640 starts 32 to the left, in the black end of the line before. */
+    u32 left = width == 640 ? 32 * 4 : 0;
     for (u32 i = 0; i < PICTURES_HELD; i++)
-        graphics_attribute(0x104, i, (u64)width << 32 | height, (u64)PITCH << 32 | (FIRST + i * NEXT), 0);
+        graphics_attribute(0x104, i, (u64)(left ? 720 : width) << 32 | height, (u64)PITCH << 32 | (FIRST + i * NEXT - left), 0);
     return r;
 }
 
@@ -59,7 +87,8 @@ void display_prepare(u32 room)
 {
     volatile u32 *queue = (volatile u32 *)(uintptr_t)room, *control = (volatile u32 *)(uintptr_t)(graphics_control() + 0x40);
     u32 at = 0x1000 / 4, mark = (context_number() ^ 0x55555555u) << 8;
-    configure(1280, 720);
+    choose_modes();
+    configure(tv_can & CAN_720P_60 ? 1280 : 720, tv_can & CAN_720P_60 ? 720 : tv_can & CAN_576 ? 576 : 480);
     for (u32 i = 0; i < PICTURES_HELD * NEXT; i += 4)
         U32(0xC0000000 + FIRST + i) = 0;
     if (graphics_map_once(0, room, 0x100000) || graphics_attribute(1, 0x1000, 0x1000, 0, 0))
@@ -190,12 +219,11 @@ void display_save(void)
 
 /* What the TV can show, as the emulator's settings have it (read at 0x11b258, used at 0x262664 to choose the mode). */
 #define TV_CAN (*(volatile u32 *)(uintptr_t)((u32)U64(0x74DBD0) + 0x1C))
-enum { CAN_720P_50 = 0x200, CAN_720P_60 = 0x1000 };
 
 void display_start(void)
 {
     sys_ppu_thread_t id;
     LOG("  TV can do %x\n", (unsigned)TV_CAN);
-    TV_CAN = CAN_720P_50 | CAN_720P_60;
+    TV_CAN = tv_can;
     sysThreadCreate(&id, display_thread, NULL, 140, 0x8000, 0, (char *)"display");
 }
