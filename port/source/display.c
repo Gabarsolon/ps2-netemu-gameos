@@ -30,7 +30,7 @@ enum { CAN_480 = 0xF, CAN_576 = 0xF0, CAN_720P_50 = 0x200, CAN_720P_60 = 0x1000 
 static u32 tv_can = CAN_720P_50 | CAN_720P_60, tv_lines = 720;
 
 /* When the XMB has 480 or 576 lines, as on a CRT TV, the games have them too. Everything else gets 720p. The TV keeps this one
- * mode until the end: a second videoConfigure may need the handshake of display_prepare again (assumed). */
+ * mode until the end: after a second videoConfigure the TV stays black, although the flips go on (measured). */
 static void choose_mode(void)
 {
     videoState state;

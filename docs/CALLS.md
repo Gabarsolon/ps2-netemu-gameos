@@ -321,8 +321,9 @@ The port boots a PS2 disc image on a 4.93 CEX console, and the game runs at abou
   set to. The emulator's ten modes (`0x1173d4`) are 0: 480i, 1: 480p, 2: 576i, 3: none, 4 and 5: 720p at 60 and 50 Hz, 6 to 9: 1080. In the
   TV's abilities the low four bits stand for 480 lines and the next four for 576. When the XMB has 480 or 576 lines, the port now
   offers all four bits of that height and nothing else (`0xf` or `0xf0`), so the TV mode is set once and stays.
-  The first try changed the mode during the start (576, 480, 576 lines) and moved a picture of 640 by 32 pixels: the TV stayed
-  black although the emulator drew. Which of the two did it is not known. So an NTSC game on a TV with 576 lines runs at 50 Hz.
+  Changing the mode while the emulator runs (576, 480, 576 lines) leaves the TV black, although it changes to 60 Hz and the emulator
+  goes on drawing and flipping (measured twice). Repeating the handshake of `display_prepare` in the emulator's own queue after the
+  change stops the graphics chip, also for later starts, until a power cycle. So an NTSC game on a TV with 576 lines runs at 50 Hz.
   Modes 0 and 2 are 640 wide in the emulator, GameOS's are 720: the last 80 columns showed old memory and flickered. `tools/kcalls.py`
   makes them 720, and the picture fills the screen.
 - The capture card mutes its picture at every mode change. A black capture alone proves nothing.
