@@ -12,7 +12,18 @@
 
 #define LINE_RECORDS (KERNEL + 0x34FBB0 - 32376)  /* -> the records of the two hardware threads */
 static u64 peek(u64 a) { lv2syscall1(6, a); return p1; }
-static void poke(u64 a, u64 v) { lv2syscall2(7, a, v); }
+
+/* HEN's call 7 leaves the area alone that the hypervisor checks, without an error. Its call 8 has a write without that limit
+ * (0x7003), for a change that is taken back right away (read in HEN's source, not tried). */
+static void poke(u64 a, u64 v)
+{
+    u64 hen;
+    { lv2syscall2(7, a, v); }
+    if (peek(a) == v)
+        return;
+    { lv2syscall1(8, 0x1337); hen = p1; }
+    if (hen == 0x1337) { lv2syscall3(8, 0x7003, a, v); }
+}
 
 /* Runs 128 KiB of code, so that no old kernel instruction stays in the instruction cache. */
 __attribute__((noinline)) static void fill_instruction_cache(void) { __asm__ volatile(".rept 32768\n nop\n .endr"); }
@@ -76,6 +87,17 @@ void vector_mode(int like_ps2)
 {
     lv2syscall8(10, like_ps2 != 0, 0, 0, 0, 0, 0, 0, 97);
     LOG("vector mode %d: %llx\n", like_ps2, (unsigned long long)p1);
+}
+
+/* The process that can take the gamepads away from the others: the XMB. First word behind the lock of the kernel's gamepad
+ * manager, as call 511 sets it. */
+#define PAD_MANAGER (KERNEL + 0x34B708)
+u32 gamepad_master(void)
+{
+    u64 at = peek(PAD_MANAGER);
+    if (at >> 60 != 8 || (at = peek(at)) >> 60 != 8)
+        return 0;
+    return (u32)(peek(at + 8) >> 32);
 }
 
 /* True when the next interrupt line gets a dead number: the lowest free one, still marked as in service since a program that ended

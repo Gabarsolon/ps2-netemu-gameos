@@ -20,7 +20,7 @@ The port changes kernel memory while it runs (never the flash) and talks to the 
 with Cobra**, and it stops when it does not find that kernel. A test version can freeze the console, so you need to be able to
 switch it off by hand. Use it at your own risk.
 
-It does not work on HEN: HEN ignores one of the kernel changes that the port needs (read in its source, not tried).
+HEN on 4.93 is not tested. Its source has all the system calls that the port uses.
 
 You also need webMAN MOD, which has to be running for discs in the drive.
 
@@ -42,11 +42,13 @@ No Sony files are included. You make `PORT.SELF` from the emulator of your own c
   A PS2 DVD in the drive wins over the image.
 - **Memory card:** every game gets its own, `/dev_hdd0/savedata/vmc/<name>.VM2`. The game offers to format it.
 - **Controllers:** the first one to press a button is controller 1. The emulator's menu can change the numbers.
-- **L3 + R3** opens the emulator's menu. **The PS button**, or L1 + R1 + Select + Start for a second, goes back to the XMB.
+- **The PS button** opens and closes the emulator's menu. "Quit Game" there, or L1 + R1 + Select + Start for a second, goes back
+  to the XMB.
 
 ## Known problems
 
-- Sometimes the console freezes while the program loads.
+- The console can freeze while the program loads when an XMB plugin keeps asking Cobra for the list of processes. The automatic PS1
+  switch of PS3 240p 1.7.0 (`crt_ps1_auto.sprx`) does this every 5 seconds. Without it 300 starts out of 300 worked.
 - Small gaps in the sound, and videos that run too slowly.
 
 ## Documents

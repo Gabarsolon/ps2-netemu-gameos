@@ -1,7 +1,9 @@
 /* The gamepads. The emulator has its own USB and Bluetooth code for them; here GameOS has the devices, and this file fills
  * the records that the rest of the emulator reads (0xbb5d8, 0xbc838). The emulator's own version of this is 0xbc168. */
 #include <io/pad.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/lv2_syscall.h>
 #include <sys/thread.h>
 #include <sysutil/sysutil.h>
 #include "emu.h"
@@ -36,8 +38,6 @@ static void fill(u8 *to, const u16 *button)
     for (u32 i = 0; pressures && i < 12; i++)
         now[9 + i] = (u8)button[8 + i];
     memcpy(to, now, sizeof now);
-    /* The emulator's own menu. GameOS takes all gamepads away once it has seen the PS button, so L3 and R3 do it here. */
-    to[PS_BUTTON] = (button[2] & 6) == 6;
     if (to == records)
         MENU_BUTTONS = (u32)now[4] << 8 | now[3];
 }
@@ -92,15 +92,74 @@ static void xmb_event(u64 status, u64 value, void *unused)
 {
     (void)value, (void)unused;
     LOG("  XMB event %x\n", (unsigned)status);
-    /* The PS button. GameOS opens its own menu, but that never reaches the screen, keeps the gamepads, and does not react to
-     * another press of the PS button or to circle (measured). So the PS button ends the run. */
-    if (status == SYSUTIL_EXIT_GAME || status == SYSUTIL_MENU_OPEN)
+    if (status == SYSUTIL_EXIT_GAME)
         quit_wanted = 1;
     if (status == SYSUTIL_MENU_OPEN || status == SYSUTIL_MENU_CLOSE)
         menu_open = status == SYSUTIL_MENU_OPEN;
 }
 
 /* A thread of its own: in the gamepad thread these calls stopped the buttons. */
+/* The PS button opens the emulator's menu. ioPadGetData does not show this button of a real gamepad, so the port reads the
+ * kernel's own report (call 502 with 0x82): the same 16 bit values, with the PS button as 0x100 in the third one. A report is new
+ * only once, no matter who reads it, so nothing else here may ask for the data. */
+enum { PS_BIT = 0x100, REPORT = 0x80 };
+static volatile s32 report_handle[PADS];        /* 0: not open yet, -1: no reports */
+static volatile u32 reports_end;
+static u64 menu_until;                          /* the emulator sees its PS button as pressed until then */
+static u32 menu_player;
+static volatile u32 intercepted;                /* GameOS keeps the gamepads for its own menu */
+
+/* The buttons of a gamepad as ioPadGetData gives them. False when there is nothing new. */
+static int read_pad(u32 n, u16 *button)
+{
+    if (reports_end)
+        return 0;
+    if (!report_handle[n]) {
+        u32 handle = 0;
+        { lv2syscall3(500, 1, n, PTR(&handle)); report_handle[n] = (s32)p1 ? -1 : (s32)handle; }
+        LOG("  pad %u: report %x\n", (unsigned)n, (unsigned)report_handle[n]);
+    }
+    if (report_handle[n] > 0) {
+        lv2syscall4(502, report_handle[n], 0x82, PTR(button), REPORT);
+        return (s32)p1 >= 16;
+    }
+    static padData data;
+    if (ioPadGetData(n, &data) || data.len <= 0)
+        return 0;
+    memcpy(button, data.button, REPORT);
+    return 1;
+}
+
+/* The kernel has room for 64 open gamepads in all. */
+void pads_stop(void)
+{
+    reports_end = 1;
+    sleep_us(20000);
+    for (u32 n = 0; n < PADS; n++)
+        if (report_handle[n] > 0) { lv2syscall1(501, report_handle[n]); }
+}
+
+/* GameOS opens its own menu, too, and keeps the gamepads for it, but that menu never reaches the screen and does not close again
+ * (measured). The reports go on. The rest, such as the motors, comes back with call 509, which only the XMB may make, so webMAN
+ * makes it. */
+static void ps_button_thread(void *nothing)
+{
+    (void)nothing;
+    char page[48];
+    for (;; sleep_us(20000)) {
+        if (!menu_open)
+            continue;
+        menu_open = 0;
+        snprintf(page, sizeof page, "/syscall.ps3?509|0x%x", (unsigned)gamepad_master());
+        for (u32 i = 0; i < 300 && intercepted; i++) {
+            if (i % 100 == 10)
+                ask_webman(page);
+            sleep_us(10000);
+        }
+        LOG("  PS button: gamepads %s\n", intercepted ? "do not come back" : "are back");
+    }
+}
+
 static void xmb_thread(void *nothing)
 {
     (void)nothing;
@@ -118,8 +177,8 @@ static void pad_thread(void *nothing)
 {
     (void)nothing;
     static padInfo2 info;
-    static padData data;
-    u32 connected = 0, motors[PADS] = {0};
+    static u16 button[REPORT / 2];
+    u32 connected = 0, ps_down = 0, motors[PADS] = {0};
     u64 held = 0;
     s32 r = ioPadInit(PADS);
     LOG("  pads: %x\n", (unsigned)r);
@@ -128,6 +187,7 @@ static void pad_thread(void *nothing)
             swap_players();
         if (ioPadGetInfo2(&info))
             continue;
+        intercepted = info.info & 1;
         static u32 system_before = 2;           /* test help */
         if (info.info != system_before)
             LOG("  pads: info %x\n", (unsigned)info.info);
@@ -147,28 +207,32 @@ static void pad_thread(void *nothing)
             }
             if (!here)
                 continue;
+            int news = read_pad(n, button);
             if (player[n] < 0) {
-                if (menu_open || ioPadGetData(n, &data) || data.len <= 0 || !(data.button[2] | data.button[3]))
+                if (!news || !(button[2] | button[3]))
                     continue;
                 player[n] = __builtin_ctz(~players());
                 motors[n] = 0;
                 tell_players();
                 LOG("  pad %u is player %d\n", (unsigned)n, (int)player[n] + 1);
-                fill(records + player[n] * RECORD, data.button);
-                continue;
             }
             u8 *to = records + player[n] * RECORD;
-            if (menu_open)
-                neutral(to);                    /* the buttons belong to the XMB */
-            else if (!ioPadGetData(n, &data) && data.len > 0) {
+            if (news) {
                 static u32 before;              /* test help */
-                u32 buttons = (u32)data.button[2] << 16 | data.button[3];
+                u32 buttons = (u32)button[2] << 16 | button[3];
                 if (buttons != before)
-                    LOG("  pad %u: buttons %x, length %d\n", (unsigned)n, (unsigned)buttons, (int)data.len);
+                    LOG("  pad %u: buttons %x\n", (unsigned)n, (unsigned)buttons);
                 before = buttons;
-                fill(to, data.button);
+                fill(to, button);
+                if (button[2] & PS_BIT)
+                    ps_down |= 1u << n;
+                else if (ps_down >> n & 1) {    /* GameOS reacts when it is released, too */
+                    ps_down &= ~(1u << n);
+                    menu_player = (u32)player[n];
+                    menu_until = __builtin_ppc_get_timebase() + 79800000 / 5;
+                }
                 /* Select, Start, L1 and R1 for one second: back to the XMB. */
-                if (!player[n] && (data.button[2] & 9) == 9 && (data.button[3] & 0xC) == 0xC)
+                if (!player[n] && (button[2] & 9) == 9 && (button[3] & 0xC) == 0xC)
                     held = held ? held : __builtin_ppc_get_timebase();
                 else if (!player[n])
                     held = 0;
@@ -182,6 +246,11 @@ static void pad_thread(void *nothing)
                 motors[n] = want;
             }
         }
+        static u32 pressed;
+        if (__builtin_ppc_get_timebase() < menu_until)
+            pressed = records[menu_player * RECORD + PS_BUTTON] = 1;
+        else if (pressed)
+            pressed = records[menu_player * RECORD + PS_BUTTON] = 0;
     }
 }
 
@@ -196,5 +265,6 @@ void pads_start(void)
     U64(OBJECT) = U64(OBJECT + 0x10) = PTR(records);
     sys_ppu_thread_t id;
     sysThreadCreate(&id, pad_thread, NULL, 130, 0x4000, 0, (char *)"pads");
+    sysThreadCreate(&id, ps_button_thread, NULL, 1000, 0x4000, 0, (char *)"PS button");
     sysThreadCreate(&id, xmb_thread, NULL, 1000, 0x10000, 0, (char *)"XMB events");
 }

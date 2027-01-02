@@ -331,11 +331,16 @@ supported yet.
 ### Gamepads and the menus
 - The emulator's menu reads the same records as the game. A byte at `0x1a` of a record opens it. The original sets it from the
   PS button.
-- **Measured:** when GameOS sees the PS button it opens its own menu (events `0x121` and `0x131`) and keeps the data of all
-  gamepads, `info` of `ioPadGetInfo2` becomes 1. That menu does not appear on the screen; the reason is not known. `ATTRIBUTE`
-  0x10 in PARAM.SFO changes nothing. So the PS button ends the run for now, and L3 + R3 opens the emulator's menu.
-- **Measured:** nothing closes that menu: not the PS button again, not circle, within about 15 seconds. The game runs on behind
-  it. **Assumed:** the menu needs an SPU, and the port holds six of them, five as raw SPUs that GameOS cannot interrupt.
+- **Measured:** `ioPadGetData` does not show the PS button of a real gamepad. The kernel's own report does: call 500 (type 1, port,
+  address for the handle) opens it, call 502 (handle, `0x82`, buffer, size) reads it, call 501 closes it. It holds the same 16 bit
+  values as `ioPadGetData`, with the PS button as `0x100` in the third one. **Read:** the kernel turns `0x82` into `0xff`, the raw
+  report, without the check of who may read it. **Measured:** a report is new only once, no matter who reads it. With both ways in
+  use `ioPadGetData` gets nothing. So the port takes all buttons from the report.
+- **Measured:** when GameOS sees the PS button it opens its own menu, too (events `0x121` and `0x131`), and keeps the gamepads for
+  it: `info` of `ioPadGetInfo2` becomes 1 and `ioPadGetData` stays empty. That menu does not appear on the screen and the game runs
+  on behind it. `ATTRIBUTE` 0x10 in PARAM.SFO changes nothing. **Assumed:** the menu needs an SPU, and the port holds six of them,
+  five as raw SPUs that GameOS cannot interrupt. The reports go on. Call 509 with the XMB's process ID gives the gamepads back.
+  Only the XMB may make this call, so the port asks webMAN for it.
 - "Reassign the Controller" calls `0xbcb98`, which swaps two records and then sets the lights through the emulator's own USB code
   (`0xd0844`, `0xd0920`, `0xd09fc`). That waits for ever and takes so much time that webMAN hardly answers. The port makes the swap.
   "Turn Off the Controller" (`0xba970`) leads to the same code and does nothing now.
@@ -347,8 +352,11 @@ supported yet.
 ### Starting
 - The XMB entry made by copying files over FTP fails with `80010006`. A package with a small launcher (`port/launcher`)
   works: the launcher starts `PORT.SELF`.
-- **Open:** sometimes the console freezes while GameOS loads `PORT.SELF`, before the port writes its first line. Twice in
-  about 20 starts on 2027-01-01, once in a reload and once from the launcher.
+- **Measured (2027-01-02):** the console freezes at times while GameOS loads a program. It has nothing to do with the port: a program
+  of 80 KB that only starts itself again froze it, too. The cause is a plugin, `crt_ps1_auto.sprx` of PS3 240p 1.7.0, which asks
+  Cobra for the list of processes every 5 seconds. In a loop the port froze after 15 to 25 starts with the plugin. Without it 300
+  starts in a row worked. **Read** (in the source of PS3HEN, which has the same function as Cobra): `ps3mapi_get_all_processes_pid`
+  walks the kernel's table of processes without a lock. **Assumed:** it meets a process that is only half set up or already gone.
 
 ### Known faults
 Small gaps in the sound, more during videos. Videos run at about half to three quarters of their speed while the decoder and

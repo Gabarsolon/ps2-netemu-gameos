@@ -254,6 +254,7 @@ static void clean_up(void)
     }
     shutting_down = 1;
     LOG("threads stop\n");
+    pads_stop();
     sound_stop();
     audio_stop();
     sleep_us(20000);
