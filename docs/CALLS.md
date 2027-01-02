@@ -317,10 +317,14 @@ The port boots a PS2 disc image on a 4.93 CEX console, and the game runs at abou
   `0x4E924 = 0x80000000 | context << 8 | 0xf` (`0xf`: the one queued last). It uses output 1 only. The context is the
   handle xor `0x55555555`. The XMB has context 0, so a program's first context is 1.
 - The emulator chooses its mode from the TV's abilities at `*(0x74DBD0) + 0x1C` (read): `0x200` is 720p at 50 Hz, `0x1000` at 60 Hz.
-- **CRT TVs (modes read; 576i measured on 2027-01-02 on a CRT at AV MULTI OUT):** the port used to offer 720p only, whatever the XMB was set to. The emulator's ten modes (`0x1173d4`) are
-  0: 480i, 1: 480p, 2: 576i, 3: none, 4 and 5: 720p at 60 and 50 Hz, 6 to 9: 1080. Modes 0 and 2 are 640 or 720 wide. In the TV's
-  abilities the low four bits stand for 480 lines and the next four for 576. `0x11` counts as `0x50`, so `0x55` is the value
-  for a TV with both. Now the port takes these when the XMB itself has 480 or 576 lines, and 720p otherwise.
+- **CRT TVs (modes read; 576i measured on 2027-01-02 on a CRT at AV MULTI OUT):** the port used to offer 720p only, whatever the XMB was
+  set to. The emulator's ten modes (`0x1173d4`) are 0: 480i, 1: 480p, 2: 576i, 3: none, 4 and 5: 720p at 60 and 50 Hz, 6 to 9: 1080. In the
+  TV's abilities the low four bits stand for 480 lines and the next four for 576. When the XMB has 480 or 576 lines, the port now
+  offers all four bits of that height and nothing else (`0xf` or `0xf0`), so the TV mode is set once and stays.
+  The first try changed the mode during the start (576, 480, 576 lines) and moved a picture of 640 by 32 pixels: the TV stayed
+  black although the emulator drew. Which of the two did it is not known. So an NTSC game on a TV with 576 lines runs at 50 Hz.
+  Modes 0 and 2 are 640 wide in the emulator, GameOS's are 720: the last 80 columns showed old memory and flickered. `tools/kcalls.py`
+  makes them 720, and the picture fills the screen.
 - The capture card mutes its picture at every mode change. A black capture alone proves nothing.
 - Reading the chip's display registers with the hypervisor peek of webMAN's system call page crashes the console.
 

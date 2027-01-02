@@ -38,6 +38,8 @@ FIXES.update({0x1FF78: (0x480F4159, 0x60000000)})
 FIXES.update({0x1232F4: (0x3960000C, 0x7DEC42E6), 0x1232F8: (0x44000002, 0x60000000)})
 # The video decoder comes back in: here it never goes, see port/source/backends.c.
 FIXES.update({0x11A8C8: (0xf821ff81, 0x4E800020)})
+# In 480i and 576i the picture is 720 wide instead of 640 (li r24): GameOS's TV modes are, and the last 80 columns showed old memory.
+FIXES.update({a: (0x3B000280, 0x3B0002D0) for a in (0x117500, 0x117518, 0x117D8C)})
 # Instructions that the port carries out itself: the stub returns behind them.
 SITES = {0x113134: 19, 0x113468: 20, 0x113474: 21,     # address of SPU 6 or 7 from its number
          0x195F4: 11,                       # next SPU's address while the SPU programs are copied

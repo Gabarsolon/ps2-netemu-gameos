@@ -259,7 +259,7 @@ static void clean_up(void)
     finish_interrupts();                                                    /* before shutting_down, which blocks handlers */
     if (!quick) {
         sound_state();
-        display_save();
+        display_save(1);
     }
     shutting_down = 1;
     LOG("threads stop\n");
@@ -321,6 +321,10 @@ static void end_of_trial(void *unused)
             sysLv2FsClose(file);
             if (got)
                 command = text[0], sysLv2FsUnlink(COMMAND_FILE);
+            if (command == 'i') {                           /* test help: the picture on the TV */
+                display_save(0);
+                command = 0;
+            }
             if (command == 's' || command == 'p') {
                 command == 's' ? snapshot() : profile(text + 1);
                 command = 0;

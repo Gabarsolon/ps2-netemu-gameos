@@ -25,24 +25,21 @@ void display_mode_changed(void)
     wanted++;
 }
 
-/* Bits of what the TV can show, as the emulator keeps them. With the two small modes of one kind alone (0x11) it would take 576
- * lines for everything, with 0x55 each game gets its own. */
-enum { CAN_480 = 5, CAN_576 = 0x50, CAN_720P_50 = 0x200, CAN_720P_60 = 0x1000 };
-static u32 tv_can = CAN_720P_50 | CAN_720P_60;
+/* Bits of what the TV can show, as the emulator keeps them. */
+enum { CAN_480 = 0xF, CAN_576 = 0xF0, CAN_720P_50 = 0x200, CAN_720P_60 = 0x1000 };
+static u32 tv_can = CAN_720P_50 | CAN_720P_60, tv_lines = 720;
 
-/* When the XMB has 480 or 576 lines, as on a CRT TV, the games have them too. Everything else gets 720p. */
-static void choose_modes(void)
+/* When the XMB has 480 or 576 lines, as on a CRT TV, the games have them too. Everything else gets 720p. The TV keeps this one
+ * mode until the end: a second videoConfigure may need the handshake of display_prepare again (assumed). */
+static void choose_mode(void)
 {
     videoState state;
     s32 r = videoGetState(0, 0, &state);
     u32 now = state.displayMode.resolution;
-    if (!r && (now == VIDEO_RESOLUTION_480 || now == VIDEO_RESOLUTION_576)) {
-        tv_can = now == VIDEO_RESOLUTION_480 ? CAN_480 : CAN_576;
-        if (videoGetResolutionAvailability(0, VIDEO_RESOLUTION_480, VIDEO_ASPECT_AUTO, 0) == 1)
-            tv_can |= CAN_480;
-        if (videoGetResolutionAvailability(0, VIDEO_RESOLUTION_576, VIDEO_ASPECT_AUTO, 0) == 1)
-            tv_can |= CAN_576;
-    }
+    if (!r && now == VIDEO_RESOLUTION_480)
+        tv_can = CAN_480, tv_lines = 480;
+    if (!r && now == VIDEO_RESOLUTION_576)
+        tv_can = CAN_576, tv_lines = 576;
     LOG("  TV: the XMB has resolution %x, games get %x\n", (unsigned)now, (unsigned)tv_can);
 }
 
@@ -51,7 +48,7 @@ static s32 configure(u32 width, u32 height)
     static u32 now, now_width;
     videoState state;
     videoConfiguration config;
-    u32 best = height == 480 ? VIDEO_RESOLUTION_480 : height == 576 ? VIDEO_RESOLUTION_576 : VIDEO_RESOLUTION_720;
+    u32 best = tv_lines == 480 ? VIDEO_RESOLUTION_480 : tv_lines == 576 ? VIDEO_RESOLUTION_576 : VIDEO_RESOLUTION_720;
     s32 r = 0;
     if (best == now && width == now_width)
         return 0;
@@ -72,10 +69,9 @@ static s32 configure(u32 width, u32 height)
     for (u32 head = 0; head < 2; head++)
         graphics_attribute(0x101, head, 2, 0, 0);           /* show pictures at the blank */
 pictures:;
-    /* A TV mode with 480 or 576 lines is 720 wide. A picture of 640 starts 32 to the left, in the black end of the line before. */
-    u32 left = width == 640 ? 32 * 4 : 0;
+    /* A TV mode with 480 or 576 lines is 720 wide, also when the emulator's picture is 640. */
     for (u32 i = 0; i < PICTURES_HELD; i++)
-        graphics_attribute(0x104, i, (u64)(left ? 720 : width) << 32 | height, (u64)PITCH << 32 | (FIRST + i * NEXT - left), 0);
+        graphics_attribute(0x104, i, (u64)(tv_lines == 720 ? 1280 : 720) << 32 | tv_lines, (u64)PITCH << 32 | (FIRST + i * NEXT), 0);
     return r;
 }
 
@@ -87,8 +83,8 @@ void display_prepare(u32 room)
 {
     volatile u32 *queue = (volatile u32 *)(uintptr_t)room, *control = (volatile u32 *)(uintptr_t)(graphics_control() + 0x40);
     u32 at = 0x1000 / 4, mark = (context_number() ^ 0x55555555u) << 8;
-    choose_modes();
-    configure(tv_can & CAN_720P_60 ? 1280 : 720, tv_can & CAN_720P_60 ? 720 : tv_can & CAN_576 ? 576 : 480);
+    choose_mode();
+    configure(tv_lines == 720 ? 1280 : 720, tv_lines);
     for (u32 i = 0; i < PICTURES_HELD * NEXT; i += 4)
         U32(0xC0000000 + FIRST + i) = 0;
     if (graphics_map_once(0, room, 0x100000) || graphics_attribute(1, 0x1000, 0x1000, 0, 0))
@@ -185,7 +181,7 @@ static void display_thread(void *unused)
 }
 
 /* Test help: saves what is on the TV, from video memory. The driver's page has the real address, 0x500000 above ours. */
-void display_save(void)
+void display_save(int more)
 {
     static u32 row[1280];
     u32 width = U32(SCREEN + 0x10), height = U32(SCREEN + 0x14), at = U32(HEAD(1) + 12) - 0x500000;
@@ -202,6 +198,8 @@ void display_save(void)
     }
     sysLv2FsClose(file);
     LOG("picture at %x saved, %ux%u\n", (unsigned)at, (unsigned)width, (unsigned)height);
+    if (!more)
+        return;
     static const struct { const char *name; u32 from, size; } big[] = {
         {"/dev_hdd0/tmp/port_gs.bin", 0xB4000000u, 0x1700000}, {"/dev_hdd0/tmp/port_video.bin", 0xC0000000u, 0x1000000}};
     for (u32 i = 0; i < 2; i++) {

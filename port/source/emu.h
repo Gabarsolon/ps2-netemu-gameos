@@ -133,7 +133,7 @@ void display_start(void);                                   /* display.c */
 void display_mode_changed(void);
 void display_prepare(u32 room);                             /* 1 MiB that nothing uses yet */
 u32 display_flip(u32 to, u32 offset);
-void display_save(void);
+void display_save(int more);
 extern volatile u32 clearing;                               /* calls.c: address in an SPU */
 extern volatile u32 quit_wanted;                            /* pads.c: 1 the XMB wants it, 2 the player */
 void close_system_menu(void);

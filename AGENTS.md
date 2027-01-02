@@ -132,6 +132,9 @@ Without the capture card (a CRT on AV MULTI OUT), webMAN saves the XMB's own pic
 `/xmb.ps3$screenshot?/dev_hdd0/tmp/x.bmp`. A black picture there means that the XMB hangs. The list writes `/dev_hdd0/tmp/menu.log`, so a
 missing "the list starts" means that it never ran.
 
+During a game webMAN cannot do that. `port.cmd` with `i` saves the emulator's own TV picture as `/dev_hdd0/tmp/port_picture.bin`
+(`local/tvpic.sh <name>` makes a PNG of it). It shows what the emulator draws, not whether the TV gets it.
+
 When a program hangs but webMAN still answers, save the kernel's memory before anything else: `/dump.ps3?lv2` writes
 `/dev_hdd0/dump_lv2.bin`. Compare its threads with a dump of the healthy console (`local/alive.py`).
 
