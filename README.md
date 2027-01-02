@@ -32,8 +32,8 @@ No Sony files are included. You make `PORT.SELF` from the emulator of your own c
 2. Get `make_self`, which is part of [PSL1GHT](https://github.com/ps3dev/PSL1GHT) and of the PS3 toolchains. You need Python 3, too.
 3. In the folder of the release, run
    `python tools/build.py ps2_netemu.elf copy-to-ps3/dev_hdd0/game/TESTHIM01/USRDIR --make-self <path of make_self>`
-4. Copy the folder `copy-to-ps3/dev_hdd0/game/TESTHIM01` to `/dev_hdd0/game/` on the console.
-5. Install `PS2GAMEOS.pkg`. The XMB then has the entry "PS2 in GameOS (test)".
+4. Install `PS2GAMEOS.pkg`. The XMB then has the entry "PS2 in GameOS (test)".
+5. Copy the folder `copy-to-ps3/dev_hdd0/game/TESTHIM01` to `/dev_hdd0/game/` on the console, into the one that is there.
 
 ### One package with everything
 
@@ -87,6 +87,7 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/merge.py <elf from kcalls.py> <port elf> <output>` | joins both programs |
 | `tools/build.py <elf> [folder]` | runs all of these steps and signs the result |
 | `tools/package.py` | compiles the port and makes one package with everything, for your own console |
+| `tools/release.py` | asks for everything and makes a release on GitHub, without Sony files |
 | `tools/lockstep.py <original elf> <patched elf>` | where the patched code behaves differently from the original |
 | `tools/window.py` | whether the PS2 address space fits in a smaller window |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |

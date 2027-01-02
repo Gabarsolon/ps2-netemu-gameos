@@ -24,6 +24,8 @@ from build import WANTED
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST = os.path.join(ROOT, "out", "package.json")    # the answers of the last time
+TITLE = "PS2 in GameOS (test)"
+ICON = os.path.join(ROOT, "port", "launcher", "ICON0.PNG")
 ID = "TESTHIM01"                                    # fixed: the port has its folder's name compiled in
 CONTENT = "UP0001-%s_00-0000000000000001" % ID      # the signature of EBOOT.BIN has the same one
 # What the app reads at its start: run everything with the real graphics registers, and without a time limit.
@@ -149,6 +151,79 @@ def param_sfo(title, version):
     return struct.pack("<4sIIII", b"\0PSF", 0x101, start, start + len(keys), len(text) + len(number)) + index + keys + data
 
 
+def last_answers():
+    try:
+        with open(LAST, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+class Tools:
+    """The programs of the PS3 SDK."""
+
+    def __init__(self, sdk):
+        self.sdk = sdk
+        self.env = dict(os.environ, PS3DK=sdk, PS3DEV=sdk, PSL1GHT=sdk)
+        self.env["PATH"] = os.pathsep.join([os.path.join(sdk, "bin"), os.path.join(sdk, "ppu", "bin"), self.env["PATH"]])
+
+    def path(self, name):
+        return shutil.which(name, path=self.env["PATH"]) or sys.exit("The SDK has no " + name)
+
+    def run(self, name, *args):
+        return run(self.path(name), *args, env=self.env)
+
+
+def compile_port(tools, ninja, folder):
+    """Puts port.elf, port.trap and launcher.elf into the folder. None of them has anything of Sony's emulator."""
+    print("compiles the port", flush=True)
+    build = os.path.join(ROOT, "port", "build_package")
+    tools.run("cmake", "-S", os.path.join(ROOT, "port"), "-B", build, "-G", "Ninja", "-DCONSOLE=1", "-DCMAKE_MAKE_PROGRAM=" + ninja,
+              "-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(tools.sdk, "cmake", "ps3-ppu-toolchain.cmake"))
+    tools.run("cmake", "--build", build, "--parallel", "6", "--target", "port", "launcher")
+    port = os.path.join(build, "port")
+    trap = [line.split()[0] for line in tools.run("powerpc64-ps3-elf-nm", port).splitlines() if line.endswith(" port_trap")]
+    if len(trap) != 1:
+        sys.exit("The port has no port_trap")
+    with open(os.path.join(folder, "port.trap"), "w") as f:
+        f.write(trap[0])
+    tools.run("powerpc64-ps3-elf-strip", port, "-o", os.path.join(folder, "port.elf"))
+    menu = os.path.join(folder, "launcher.elf")
+    tools.run("powerpc64-ps3-elf-strip", os.path.join(build, "launcher"), "-o", menu)
+    tools.run("sprxlinker", menu)
+
+
+def make_app(tools, folder, app, title, version, icon):
+    """The app's folder with everything except PORT.SELF. Returns the names of its files."""
+    print("signs the list of games", flush=True)
+    data, menu = os.path.join(app, "USRDIR"), os.path.join(folder, "launcher.elf")
+    os.makedirs(data)
+    tools.run("make_self", menu, os.path.join(data, "MENU.SELF"))
+    tools.run("make_self_npdrm", menu, os.path.join(data, "EBOOT.BIN"), CONTENT)
+    for name, text in SETTINGS.items():
+        with open(os.path.join(data, name), "w", newline="") as f:
+            f.write(text)
+    shutil.copyfile(icon, os.path.join(app, "ICON0.PNG"))
+    with open(os.path.join(app, "PARAM.SFO"), "wb") as f:
+        f.write(param_sfo(title, version))
+    return ["ICON0.PNG", "PARAM.SFO"] + ["USRDIR/" + n for n in ["EBOOT.BIN", "MENU.SELF", *SETTINGS]]
+
+
+def pack(tools, app, names, package):
+    print("packs", flush=True)
+    for name in names:
+        if not os.path.isfile(os.path.join(app, name)) or not os.path.getsize(os.path.join(app, name)):
+            sys.exit(name + " was not made")
+    os.makedirs(os.path.dirname(package), exist_ok=True)
+    new = package + ".new"
+    tools.run("pkg", "--contentid=" + CONTENT, app, new)
+    listed = tools.run("pkg", "--list", new)
+    missing = [n for n in names if os.path.basename(n) not in listed]
+    if missing:
+        sys.exit("The package has no %s:\n%s" % (", ".join(missing), listed))
+    os.replace(new, package)
+
+
 def main():
     args = sys.argv[1:]
     if "-h" in args or "--help" in args:
@@ -157,17 +232,12 @@ def main():
     ask = "--yes" not in args
     if [a for a in args if a != "--yes"]:
         sys.exit(__doc__)
-    try:
-        with open(LAST, encoding="utf-8") as f:
-            last = json.load(f)
-    except (OSError, ValueError):
-        last = {}
+    last = last_answers()
     source = answer("Your decrypted ps2_netemu (ELF)", given["elf"], last.get("elf"), check_elf, ask)
     sdk = answer("Folder of the PS3 SDK", given["sdk"], last.get("sdk") or os.environ.get("PS3DK"), check_sdk, ask)
-    title = answer("Name on the XMB", given["title"], last.get("title", "PS2 in GameOS (test)"), check_title, ask)
+    title = answer("Name on the XMB", given["title"], last.get("title", TITLE), check_title, ask)
     version = answer("Version", given["version"], last.get("version", "01.00"), check_version, ask)
-    icon = answer("Icon, PNG of 320x176", given["icon"], last.get("icon", os.path.join(ROOT, "port", "launcher", "ICON0.PNG")),
-                  check_icon, ask)
+    icon = answer("Icon, PNG of 320x176", given["icon"], last.get("icon", ICON), check_icon, ask)
     package = answer("Package", given["out"], os.path.join(ROOT, "out", "PS2GAMEOS-full-%s.pkg" % version), check_out, ask)
     ninja = shutil.which("ninja")
     ninja = answer("Ninja", given["ninja"], ninja or last.get("ninja"), check_ninja, ask and not ninja)
@@ -176,59 +246,15 @@ def main():
     with open(LAST, "w", encoding="utf-8") as f:
         json.dump({"elf": source, "sdk": sdk, "title": title, "version": version, "icon": icon, "ninja": ninja}, f, indent=1)
 
-    env = dict(os.environ, PS3DK=sdk, PS3DEV=sdk, PSL1GHT=sdk)
-    env["PATH"] = os.pathsep.join([os.path.join(sdk, "bin"), os.path.join(sdk, "ppu", "bin"), env["PATH"]])
-
-    def tool(name):
-        path = shutil.which(name, path=env["PATH"])
-        return path or sys.exit("The SDK has no " + name)
-
-    print("compiles the port", flush=True)
-    build = os.path.join(ROOT, "port", "build_package")
-    run(tool("cmake"), "-S", os.path.join(ROOT, "port"), "-B", build, "-G", "Ninja", "-DCONSOLE=1",
-        "-DCMAKE_MAKE_PROGRAM=" + ninja, "-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(sdk, "cmake", "ps3-ppu-toolchain.cmake"), env=env)
-    run(tool("cmake"), "--build", build, "--parallel", "6", "--target", "port", "launcher", env=env)
-
     with tempfile.TemporaryDirectory() as folder:
+        tools = Tools(sdk)
+        compile_port(tools, ninja, folder)
         app = os.path.join(folder, "app")
-        data = os.path.join(app, "USRDIR")
-        os.makedirs(data)
+        names = make_app(tools, folder, app, title, version, icon)
         print("makes PORT.SELF", flush=True)
-        port = os.path.join(folder, "port.elf")
-        shutil.copyfile(os.path.join(build, "port"), port)
-        trap = [line.split()[0] for line in run(tool("powerpc64-ps3-elf-nm"), port, env=env).splitlines() if line.endswith(" port_trap")]
-        if len(trap) != 1:
-            sys.exit("The port has no port_trap")
-        with open(os.path.join(folder, "port.trap"), "w") as f:
-            f.write(trap[0])
-        run(sys.executable, os.path.join(HERE, "build.py"), source, data, "--port", port, "--make-self", tool("make_self"), env=env)
-
-        print("signs the list of games", flush=True)
-        menu = os.path.join(folder, "launcher.elf")
-        run(tool("powerpc64-ps3-elf-strip"), os.path.join(build, "launcher"), "-o", menu, env=env)
-        run(tool("sprxlinker"), menu, env=env)
-        run(tool("make_self"), menu, os.path.join(data, "MENU.SELF"), env=env)
-        run(tool("make_self_npdrm"), menu, os.path.join(data, "EBOOT.BIN"), CONTENT, env=env)
-        for name, text in SETTINGS.items():
-            with open(os.path.join(data, name), "w", newline="") as f:
-                f.write(text)
-        shutil.copyfile(icon, os.path.join(app, "ICON0.PNG"))
-        with open(os.path.join(app, "PARAM.SFO"), "wb") as f:
-            f.write(param_sfo(title, version))
-
-        wanted = ["ICON0.PNG", "PARAM.SFO"] + ["USRDIR/" + n for n in ["EBOOT.BIN", "MENU.SELF", "PORT.SELF", *SETTINGS]]
-        for name in wanted:
-            if not os.path.isfile(os.path.join(app, name)) or not os.path.getsize(os.path.join(app, name)):
-                sys.exit(name + " was not made")
-        print("packs", flush=True)
-        os.makedirs(os.path.dirname(package), exist_ok=True)
-        new = os.path.join(folder, "new.pkg")
-        run(tool("pkg"), "--contentid=" + CONTENT, app, new, env=env)
-        listed = run(tool("pkg"), "--list", new, env=env)
-        missing = [n for n in wanted if os.path.basename(n) not in listed]
-        if missing:
-            sys.exit("The package has no %s:\n%s" % (", ".join(missing), listed))
-        shutil.copyfile(new, package)
+        run(sys.executable, os.path.join(HERE, "build.py"), source, os.path.join(app, "USRDIR"),
+            "--port", os.path.join(folder, "port.elf"), "--make-self", tools.path("make_self"), env=tools.env)
+        pack(tools, app, names + ["USRDIR/PORT.SELF"], package)
     print("done: %s, %.1f MB, version %s" % (package, os.path.getsize(package) / 1e6, version))
     print("It contains Sony's emulator: for your own console only.")
 
