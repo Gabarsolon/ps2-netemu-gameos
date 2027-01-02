@@ -21,7 +21,7 @@ STUBS, STUBS_END = 0x10000, 0x15C00
 FRAME = 0x500
 LOW_CALLS = (0x3960, 0x39B0, 0x3A00, 0x3A50, 0x3AA0, 0x3AF0)
 # Functions of the old kernel that the rest still calls. The port answers them; the number says which one it is.
-REPLACED = {0xBCB98: 30, 0xBA970: 31, 0x1123B8: 29, 0x115F00: 26, 0x16000: 1, 0x1609C: 2, 0x160FC: 3, 0x16178: 4, 0x1622C: 5, 0x16490: 6, 0x16550: 7, 0x16790: 8, 0x1637C: 9, 0x11415C: 10, 0x11810C: 12, 0x19A5C: 13, 0x12D970: 15, 0x137AF8: 16, 0x12B1C0: 17, 0x11A7D8: 22, 0x11A8C8: 22, 0x12B0B8: 18,
+REPLACED = {0xBCB98: 30, 0xBA970: 31, 0x1123B8: 29, 0x115F00: 26, 0x16000: 1, 0x1609C: 2, 0x160FC: 3, 0x16178: 4, 0x1622C: 5, 0x16490: 6, 0x16550: 7, 0x16790: 8, 0x1637C: 9, 0x11415C: 10, 0x11810C: 12, 0x19A5C: 13, 0x12D970: 15, 0x137AF8: 16, 0x12B1C0: 17, 0x11A7D8: 22, 0x12B0B8: 18,
             0x1ECC5C: 0x20, 0x1ECB10: 0x21, 0x1ED5CC: 0x22, 0x1ED458: 0x23, 0x1EC760: 0x24, 0x1EC8D4: 0x25, 0x12BE04: 0x26,
             0x1E87D4: 0x27, 0x1E8750: 0x28, 0x1E8720: 0x29, 0x1E86F0: 0x2A, 0x1E86C0: 0x2B}   # files of the system flash
 # Single instructions that only work with the old kernel: address: (old word, new word).
@@ -36,10 +36,13 @@ FIXES.update({0x1F9DC: (0x64639000, 0x64638900), 0x1252B0: (0x65299000, 0x652989
 FIXES.update({0x1FF78: (0x480F4159, 0x60000000)})
 # Generated code asks for the time here, with its own value in r1, so the stub cannot put a frame there: mftb r15 instead.
 FIXES.update({0x1232F4: (0x3960000C, 0x7DEC42E6), 0x1232F8: (0x44000002, 0x60000000)})
+# The video decoder comes back in: here it never goes, see port/source/backends.c.
+FIXES.update({0x11A8C8: (0xf821ff81, 0x4E800020)})
 # Instructions that the port carries out itself: the stub returns behind them.
 SITES = {0x113134: 19, 0x113468: 20, 0x113474: 21,     # address of SPU 6 or 7 from its number
          0x195F4: 11,                       # next SPU's address while the SPU programs are copied
          0x114970: 23,                      # an SPU program's message, from the privileged interrupt mailbox
+         0x49FA4: 28,                       # how many graphics back ends there are, asked once for each picture
          0x49958: 24, 0x499E0: 25,          # signals for the sound program, which is no raw SPU
          0x1356B8: 14}                      # path of the disc image, just before it is opened
 NEVER = ((0x16000, 0x16E74), (0x16E74, 0x18F88), (0x1183A8, 0x118850))

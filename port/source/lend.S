@@ -5,9 +5,14 @@
  * test/test9_seventh_spu). All of these jobs start with the kernel's function at 0x349d8. So that one comes here first, and the
  * seventh SPU goes back before the job begins. The program takes it again when nothing has been decrypted for a second.
  *
- * `change` is also a system call: 0 gives the seventh SPU back, 1 takes it. It answers 0 when it is done, -1 for "not now".
+ * `change` is also a system call: 0 gives the seventh SPU back, 1 takes it, 3 makes SPU 5 a raw one. It answers 0 when it is done,
+ * -1 for "not now".
  * It does what the kernel itself does in call 169, under the kernel's own lock. The record of the SPUs (see kernel.c) has words
  * for: normal ones, extra ones, in use, raw, threads, and a mask of those nobody has.
+ *
+ * With 6 raw SPUs the seventh one is the only SPU that is left for SPU threads. The kernel refuses to take the last one away from
+ * them (0x38618), and a refusal here means a frozen console. So this does the kernel's steps without that question. The threads
+ * then wait until the SPU comes back.
  *
  * The code may lie anywhere in the kernel's memory. r2 stays the kernel's. */
 #define LAST 8                  /* time of the last job */
@@ -33,7 +38,7 @@
     .align 4
     .globl lend_code, lend_hook, lend_change_entry, lend_remove, lend_return, lend_end
 lend_code:
-    .ascii "PS2LEND7"
+    .ascii "PS2LEND9"
     .quad 0, 0
     .quad 0, 0                  /* descriptor of `change` for the table of system calls: address, r2 */
     .quad 0, 0, 0, 0, 0, 0, 0
@@ -88,6 +93,8 @@ lend_change_entry:
     KERNEL_CALL(0x4ad8c)        /* lock */
     AT(29, RECORD)
     ld 29,0(29)
+    cmpwi 31,3
+    beq spare
     cmpwi 31,0
     bne take
 
@@ -101,13 +108,28 @@ lend_change_entry:
     stw 0,0(29)
     li 0,1
     stw 0,4(29)
+    lwz 5,12(29)
+    cmpwi 5,6
+    bne 5f
+    ld 3,-28656(2)              /* the scheduler of SPU threads */
+    li 4,1
+    li 5,0x40
+    KERNEL_CALL(0x2702b0)       /* takes number 6 from it */
     mr 3,29
     li 4,6
-    lwz 5,12(29)
+    KERNEL_CALL(0x38300)        /* and from the hypervisor */
+    li 0,6
+    stw 0,8(29)
+    li 0,0
+    stw 0,16(29)
+    b lent
+5:  mr 3,29
+    li 4,6
     KERNEL_CALL(0x38328)        /* 6 SPUs in use: takes number 6 from its threads and from the hypervisor */
     mr 31,3
     cmpwi 3,0
     bne have_seven
+lent:
     ld 9,LENT(30)
     addi 9,9,1
     std 9,LENT(30)
@@ -217,6 +239,42 @@ take:
     mr 3,29
     li 4,6
     KERNEL_CALL(0x38300)
+    b out
+
+    /* Number 5 goes from the SPU threads to the raw SPUs. Call 169 can do this too, but for 7 SPUs the kernel uses 0x270178, which
+     * stops one thread and then takes SPU 5, without a look whether that thread was on it. With two threads at work the console
+     * froze at once (measured with test9, mode 41). 0x2702b0 stops all of them first. */
+spare:
+    li 31,-1
+    lwz 0,0(29)
+    cmpwi 0,7
+    bne out
+    lwz 0,12(29)
+    cmpwi 0,5
+    bne out
+    lwz 0,16(29)
+    cmpwi 0,2
+    bne out
+    li 3,1
+    KERNEL_CALL(0x49648)        /* does a group of threads need more than one SPU? */
+    cmpwi 3,0
+    bne out
+    ld 3,-28656(2)
+    li 4,1
+    li 5,0x20
+    KERNEL_CALL(0x2702b0)
+    li 0,6
+    stw 0,12(29)
+    li 0,1
+    stw 0,16(29)
+    mr 3,29
+    KERNEL_CALL(0x38098)
+    lwz 0,8728(29)              /* the raw SPUs that nobody has */
+    ori 0,0,0x20
+    stw 0,8728(29)
+    mr 3,29
+    KERNEL_CALL(0x38064)
+    li 31,0
     b out
 
 have_seven:

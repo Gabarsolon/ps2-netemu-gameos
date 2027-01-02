@@ -39,6 +39,8 @@ def main():
     signer = option(args, "--make-self", shutil.which("make_self"))
     if not 1 <= len(args) <= 2:
         sys.exit(__doc__)
+    if signer and os.path.isfile(signer):
+        signer = os.path.abspath(signer)        # so that a plain "make_self" in this folder also works on Linux
     source, out = args[0], args[1] if len(args) > 1 else "."
     data = open(source, "rb").read()
     if data[:4] == b"SCE\0":

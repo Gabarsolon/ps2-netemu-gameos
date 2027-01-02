@@ -264,6 +264,9 @@ static void clean_up(void)
     shutting_down = 1;
     LOG("threads stop\n");
     pads_stop();
+#ifdef CONSOLE
+    second_back_end_stop();
+#endif
     /* Before the SPU threads end: now the kernel moves the one on the seventh SPU away, with all its copies finished. When a thread
      * ended on that SPU, GameOS's own program got stuck there afterwards, and the console froze (measured). */
     give_spus_back();
@@ -313,14 +316,21 @@ static void end_of_trial(void *unused)
         sleep_us(250000);
         if (!sysLv2FsOpen(COMMAND_FILE, SYS_O_RDONLY, &file, 0, NULL, 0)) {
             got = 0;
-            sysLv2FsRead(file, text, 1, &got);
+            memset(text, 0, sizeof text);
+            sysLv2FsRead(file, text, sizeof text - 1, &got);
             sysLv2FsClose(file);
             if (got)
                 command = text[0], sysLv2FsUnlink(COMMAND_FILE);
-            if (command == 's') {
-                snapshot();
+            if (command == 's' || command == 'p') {
+                command == 's' ? snapshot() : profile(text + 1);
                 command = 0;
             }
+#ifdef CONSOLE
+            if (command == '1' || command == '2') {         /* test help: graphics back ends */
+                most_back_ends = command - '0';
+                command = 0;
+            }
+#endif
         }
         if (quit_wanted)
             command = 'q';
@@ -600,12 +610,61 @@ static void finish_spu_tables(void)
         U32(open[i].word) = open[i].value;
 }
 
+/* On the console the graphics front end and the back ends need none of the address stubs of tools/spudma.py: every address they use
+ * is the same in this process. The one exception is the shared page at 0xd0000000, which the front end gets as a parameter, so
+ * it gets the real address instead. A stub takes about 100 cycles and the front end runs a million of them a second, so this puts
+ * the original instructions back. */
+#define FRONT_END 0x1C58400                 /* the programs as the emulator loads them */
+#define BACK_END 0x1C7F400
+static u32 without_stubs(u32 program, u32 code, u32 code_end, u32 stubs, u32 stubs_end)
+{
+    u32 count = 0;
+    for (u32 a = code; a < code_end; a += 4) {
+        u32 w = U32(program + a), to = (a + (u32)(s32)(s16)(w >> 7) * 4) & 0x3FFFC;
+        if ((w & 0xFF80007F) != 0x32000000 || to < stubs || to >= stubs_end)        /* br to a stub */
+            continue;
+        u32 copy = U32(program + to), shift = U32(program + to + 8), from;
+        if (copy >> 24 == 0x04)             /* ori copy,x,0 */
+            from = copy >> 7 & 127;
+        else if (shift >> 21 == 0x079)      /* rotmi a,x,-28 */
+            from = shift >> 7 & 127;
+        else
+            leave("unknown address stub");
+        U32(program + a) = 0x10Du << 21 | 18 << 7 | from;                           /* wrch $ch18,x */
+        count++;
+    }
+    return count;
+}
+
+/* Before 0x20588, which copies the programs into the SPUs. */
+static void graphics_without_stubs(void)
+{
+    if (!real_control)                      /* RPCS3: the front end's control registers are somewhere else */
+        return;
+    u32 front = without_stubs(FRONT_END, 0xC00, 0x16400, 0x26C60, 0x27000), back = without_stubs(BACK_END, 0x500, 0xF800, 0x10A60, 0x11080);
+    LOG("graphics programs: %u and %u transfers without a stub\n", (unsigned)front, (unsigned)back);
+    if (front != 68 || back != 32)
+        leave("wrong number of address stubs");
+}
+
+/* Behind 0x20588, which fills in the parameters, and before 0x20360, which starts the programs. */
+static void real_shared_page(void)
+{
+    u32 parameters = (u32)U64(0x74DAA0);
+    if (!real_control)
+        return;
+    if (U32(parameters + 0x34) != 0xD0000000u)
+        leave("no shared page in the graphics parameters");
+    U32(parameters + 0x34) = 0x757000;
+}
+
 static void set_up_2(void)
 {
     u32 to = EE_BASE + 0x1FC00000;
     memset((void *)to, 0, 0x400000);
     memcpy((void *)to, (void *)0x950A00, 0xB20A00 - 0x950A00);          /* the PS2's ROM */
     finish_spu_tables();
+    graphics_without_stubs();
     U64(0x1BD9800 + 0x3000) = 0x4300;                                   /* see tools/spuaddr.py */
     LOG("second part\n");
     STEP(0x191BC, 0, 0, 0, 0);
@@ -614,6 +673,7 @@ static void set_up_2(void)
     /* 0x1cc90, 0x1bfbc and 0x1e584 set the video mode through the display's registers. GameOS has them. */
     graphics_watch();
     display_start();
+    real_shared_page();
     STEP(0x20360, 0, 0, 0, 0);
     /* Memory for USB and Bluetooth. Their tasks do not run, because GameOS has the devices, but other code uses the memory. */
     U64(0x934958 + 0x20) = U64(0x934958 + 0x28) = memory(0x60000);      /* its pool: address, address for devices */

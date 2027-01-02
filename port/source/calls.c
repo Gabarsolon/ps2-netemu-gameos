@@ -228,7 +228,13 @@ static void replaced(struct frame *f, u32 number)
         r[0] = message;
         return;
     }
-    case 22: return;                                        /* swap of video decoder and second back end */
+#ifdef CONSOLE
+    case 22: second_back_end_in(); return;                  /* no video for a while: see backends.c */
+    case 28: r[3] = back_ends(); return;
+#else
+    case 22: return;
+    case 28: r[3] = emu(0x285B58, 0, 0, 0, 0); return;
+#endif
     case 19: r[4] = spu_address((u32)r[11]); return;        /* local store; the value is the number << 20 */
     case 20: r[11] = spu_address((u32)r[9]) + 0x40000; return; /* its registers */
     case 21: r[6] = spu_address((u32)r[9]); return;

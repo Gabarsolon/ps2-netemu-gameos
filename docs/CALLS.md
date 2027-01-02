@@ -120,6 +120,53 @@ share an SPU with a role that is idle during video.
 So the port uses 7 SPUs: 5 raw ones and 2 normal threads, one for the sound program and one for the video decoder. While GameOS has
 the seventh, both programs share one SPU.
 
+**The second graphics back end** (role 7, measured 2027-01-02, `port/source/backends.c`). In Test Drive Unlimited the one back end was
+busy 93 % of the time while the decoder's SPU idled, so the back end held everything else up. Now, like in the original:
+- No video for half a second: the sound program and the decoder share SPU 6, and SPU 5 becomes the sixth raw SPU with the second
+  back end. The emulator asks for this itself (`0x49dc0` calls `0x11a7d8`), and `0x285b34(2)` loads and starts it. The whole switch
+  takes about 0.5 ms.
+- A video (more than 16 messages to the decoder in one picture): `0x285b34(1)`, the raw SPU ends, and the decoder has an SPU of its
+  own again, 0.15 ms. The original does this when the game touches the decoder's registers. Here it happens once for each picture,
+  in place of the question for the number of back ends at `0x49fa4`.
+- The front end has the number of back ends at `0x22bc0` and shares the work out. It needed no change.
+- The graphics chip sees the local store of SPU 5 from the start, before it is raw: its real address does not change.
+
+| Same scene, pictures a second | one back end | two |
+|---|---|---|
+| V-RENT, a car in the car park | 34.8 | 38.7 |
+| on the road | 35.4 | 43.0 |
+
+Who works at the same moment, with two back ends on the road (measured, `p3`): the front end never lacks input. It works 78 % of the
+time, waits for the back ends 14 % and for transfers 8 %. Each back end is busy 92 %, the graphics chip has commands 80 %, and VU1
+waits for room 29 %. So the three graphics stages together hold the picture up.
+
+**The graphics stages need no address stubs on the console.** Nearly 6 % of the front end's time was in the stubs of
+`tools/spudma.py`, and 4 % of the back ends'. All their addresses are the same in this process: `0xa...` (control registers),
+`0xb...`, `0x7...` and `0xe...`. Only the shared page at `0xd0000000` is not. The front end gets that address as a parameter
+(`0x205f4` stores it, `0x14d28` adds to it), so the port passes the real one and puts the 68 + 32 original instructions back
+(`graphics_without_stubs` in `port/source/main.c`). The order matters: the instructions go back before `0x20588`, which copies the
+programs into the SPUs, and the address changes after it, because it writes the parameters. With a stub still in the SPU the front
+end waits for ever at `0x14d14`.
+
+**The gain is too small to see (measured):** at the same place 42.6 before and 43.2 after, and 40.3 on average in both long
+drives. So the front end's own time does not hold the picture up. The two back ends, busy 92 %, are the next suspects.
+
+What the main CPU does meanwhile (measured on the road and in the car rental): it never sleeps. In about three quarters of the
+samples it is in the game's own loop that waits for the end of the drawing (`0x1b40dc` in the game), mostly in the emulator's
+handlers that read a register of the DMA program (`0x1231e0` to `0x1233ff`). So the picture is limited by the chain of SPUs, not by
+the main CPU. The game waits for an interrupt of VIF1 and compares the word at the DMA address with a marker (`0x1b74c0`).
+
+A thread's state in the kernel (word 7 of its record, upper half): 1 and 2 wait for a hardware thread, 3 runs, 4 sleeps.
+
+What the kernel allows, with the seventh SPU counted as a normal one (measured with `test9`, modes 40 and 41):
+- 6 raw SPUs plus 1 for threads work. Raw SPU *n* is the kernel's SPU *n*.
+- Call 169 must not take SPU 5 from running threads. For 7 SPUs it uses `0x270178`, which stops one thread and then removes the SPU
+  with the lowest number, without a look whether that thread was on it. With two threads at work the console froze at once.
+  `0x2702b0` stops all of them first. `lend.S` uses that one (operation 3). 30 of 30 switches worked, with a loan in between.
+- The way back, call 169 with (7, 5), is safe.
+- A loan takes SPU 6, now the only one of the threads. Call 169 refuses to take the last one, so `lend.S` does the steps itself. Sound
+  and decoder stop until the SPU comes back, about a second. The raw SPUs go on.
+
 **The eighth SPU is ruled out.** Forum reports conflict on whether it can be switched on, but Linux still saw 7 after
 the setting was changed, and a chip that marks it as defective ignores the setting. The setting is in the system
 controller's EEPROM, and developers there warn that writing it can brick the console. Do not write it.

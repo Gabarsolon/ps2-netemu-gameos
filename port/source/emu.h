@@ -44,6 +44,7 @@ extern char disc_image[];                                   /* sched.c: where th
 /* sched.c */
 extern volatile u32 fake_control[];                         /* test help, see graphics_stand_in */
 #define RAW_SPUS 5
+#define SPARE_SPU 5                                         /* a sixth one, for the second graphics back end */
 void run_emulator(void) __attribute__((noreturn));
 void kernel(struct frame *f, u32 number);
 void give_up(const struct frame *f);
@@ -76,6 +77,10 @@ void sleep_us(u32 us);
 void dump_spus(void);
 void dump_stacks(void);
 int thread_object(u32 thread, u64 *to);                      /* kernel.c, 1536 bytes */
+u64 thread_word(u32 thread, u32 word);                      /* kernel.c: one of its 192 words */
+u32 main_cpu_thread(void), tasks_thread(void);              /* sched.c */
+int graphics_busy(void);                                    /* graphics.c: commands are waiting */
+void profile(const char *leave);                                         /* profile.c, test help */
 struct trap_note { u32 lr, r11, count; s32 inside; };        /* last trap of the other thread, of the main CPU's */
 extern struct trap_note last_trap[2];
 void sample_cpu(void);
@@ -89,6 +94,12 @@ s32 ask_webman(const char *page);
 void take_spus(u32 raw);
 void give_spus_back(void);
 int has_seventh_spu(void);
+s32 spare_spu_out(void), spare_spu_back(void);              /* kernel.c: from the SPU threads to the raw SPUs, and back */
+extern volatile u32 most_back_ends;                         /* backends.c */
+int second_back_end_runs(void);
+u32 back_ends(void);
+void second_back_end_in(void);
+void second_back_end_stop(void);
 u32 gamepad_master(void);                                   /* kernel.c */
 s64 drive_read(u64 offset, void *at, s32 size);
 u64 drive_size(void);

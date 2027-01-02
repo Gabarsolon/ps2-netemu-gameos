@@ -571,6 +571,8 @@ static void timer_thread(void *arg)
 
 static sys_ppu_thread_t cpu_id;
 static u64 cpu_native_sp;
+u32 main_cpu_thread(void) { return (u32)cpu_id; }
+u32 tasks_thread(void) { return (u32)tasks_id; }
 __attribute__((used, noinline)) void cpu_body(void)
 {
     u64 args[9] = {0}, unused;

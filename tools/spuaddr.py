@@ -16,10 +16,11 @@ import highaddr as h
 
 OLD, NEW = 0x40000000, 0xE0000000
 # GameOS gives 5 raw SPUs. The graphics back end (SPU 5) gets number 1, because the graphics chip reads its local store. The
-# sound program (1), the video decoder (6) and the second back end (7) are ordinary memory 0x100000 apart at SHADOW.
+# sound program (1) and the video decoder (6) are ordinary memory 0x100000 apart at SHADOW. The second back end (7) gets number 5,
+# a sixth raw SPU that the port only makes while the decoder is idle (port/source/backends.c).
 SHADOW = 0x7F000000
 PLACE = {0: NEW, 1: SHADOW, 2: NEW + 0x200000, 3: NEW + 0x300000, 4: NEW + 0x400000, 5: NEW + 0x100000,
-         6: SHADOW + 0x100000, 7: SHADOW + 0x200000}
+         6: SHADOW + 0x100000, 7: NEW + 0x500000}
 SECOND = 0x191FC                            # start of a loop over the SPUs, so this is number 1, not the sound program
 BACK_END = [0x2047C, 0x20494, 0x204DC]      # li r3,5 for calls that turn the number into an address
 TABLE, TABLE_END = 0x74F940, 0x750000
@@ -37,6 +38,7 @@ PRIVILEGED = [0x1921C, 0x1ECEC, 0x1F934, 0x1FC9C, 0x1FF70, 0x20518, 0x1125B8, 0x
               0x1141F0, 0x114A7C, 0x11321C, 0x1134B8, 0x11346C, 0x113894, 0x114604, 0x114730, 0x114964]
 STRIDES = [0x19294, 0x195F4]
 NUMBERS = [(0x1136D8, 0x1136E8), (0x1140F0, 0x1140F4), (0x114168, 0x11416C)]
+SECOND_BACK_END = [0x204AC, 0x204C4, 0x204F4]   # li r3,7 for the same calls. The original has roles 6 and 7 on SPU 6
 DROPPED = [0x19234, 0x1923C, 0x19244,                       # segment table of the SPU: GameOS fills it
            0x113224]                                          # would overwrite DUMMY_MFC
 
@@ -99,6 +101,9 @@ class Patch:
         for va in BACK_END:
             assert self.word(va) == 0x38600005, hex(va)
             self.put(va, 0x38600001)
+        for va in SECOND_BACK_END:
+            assert self.word(va) == 0x38600007, hex(va)
+            self.put(va, 0x38600005)
         for va in DROPPED:
             assert self.word(va) >> 26 == 62, hex(va)
             self.put(va, NOP)

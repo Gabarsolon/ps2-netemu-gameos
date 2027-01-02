@@ -52,7 +52,14 @@ static void share(void)
 {
     static volatile unsigned start[32] __attribute__((aligned(128))), signals[32] __attribute__((aligned(128)));
     static unsigned rounds;
-    if (alone || rounds++ & 3 || (int)(HERE(0x2F000)[0] - spu_readch(SPU_RdDec)) >= 0)
+    if (alone) {                                            /* still? The SPU count changes while games run */
+        if (rounds++ & 63)
+            return;
+        catch_up();
+        if (alone)
+            return;
+    }
+    if (rounds++ & 3 || (int)(HERE(0x2F000)[0] - spu_readch(SPU_RdDec)) >= 0)
         return;
     move(start, VIDEO_SHADOW, 128, MFC_GET_CMD);
     move(signals, VIDEO_SHADOW + SIGNAL, 128, MFC_GET_CMD);

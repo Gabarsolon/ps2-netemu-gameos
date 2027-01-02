@@ -152,7 +152,7 @@ s32 graphics_map(u32 io, u32 address, u32 size, u64 flags)
 {
     s32 r;
 #ifdef CONSOLE
-    if (address >= SPU_LS(0) && address < SPU_LS(RAW_SPUS))
+    if (address >= SPU_LS(0) && address < SPU_LS(SPARE_SPU + 1))
         r = map_local_store(context, io, address, size, flags);
     else
 #endif
@@ -162,6 +162,8 @@ s32 graphics_map(u32 io, u32 address, u32 size, u64 flags)
     LOG("    graphics sees %x (%x bytes) at %x: %x\n", (unsigned)address, (unsigned)size, (unsigned)io, (unsigned)r);
     return r;
 }
+
+int graphics_busy(void) { return U32((u32)control + 0x40) != U32((u32)control + 0x44); }
 
 /* Says now and then what the graphics chip is at, for as long as something waits for it. */
 static void watch(void *unused)

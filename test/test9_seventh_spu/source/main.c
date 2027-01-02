@@ -21,7 +21,7 @@
 SYS_PROCESS_PARAM(1001, 0x10000)
 
 typedef unsigned long long ull;
-enum { NOTHING = 0, SIX = 1, SEVENTH = 2, ONLY_SEVENTH = 3, KEEP = 4, WITH_THREADS = 5, HOLD = 6, HOLD_SIX = 7, LEND = 8, AUTOMATIC = 9, RAW_BUSY = 10, MAILBOX = 11, SIGNALS = 12, LEFTOVERS = 13 };
+enum { NOTHING = 0, SIX = 1, SEVENTH = 2, ONLY_SEVENTH = 3, KEEP = 4, WITH_THREADS = 5, HOLD = 6, HOLD_SIX = 7, LEND = 8, AUTOMATIC = 9, RAW_BUSY = 10, MAILBOX = 11, SIGNALS = 12, LEFTOVERS = 13, SIX_RAW = 40, SIX_RAW_AGAIN = 41 };
 
 static u64 peek(u64 a) { lv2syscall1(6, a); return p1; }
 static void poke(u64 a, u64 v) { lv2syscall2(7, a, v); }
@@ -197,6 +197,161 @@ static int automatic(int left)
     return all || load[0] || load[1] || second < 0;
 }
 
+/* 6 raw SPUs and one for SPU threads: does the kernel allow it, which SPUs are they, and can it still borrow one? */
+static void describe(char *to, u32 size, const char *what)
+{
+    u64 r = peek(SPU_RECORD);
+    u32 used = strlen(to);
+    snprintf(to + used, size - used, "%s %llx %llx %llx, free raw %x; ", what, (ull)peek(r), (ull)peek(r + 8), (ull)peek(r + 16),
+             (unsigned)(peek(r + 8728) >> 32));
+}
+
+static u32 short_program(void)              /* what a thread answers that only says 7 */
+{
+    static const u32 code[4] = {0x40800383, 0x21a00e03, 0x00000101, 0x00000101};
+    u32 kept[32], size = busy_size, group, cause = 99, status = 99;
+    memcpy(kept, busy, sizeof kept);
+    memcpy(busy, code, sizeof code);
+    busy_size = sizeof code;
+    start_thread(&group);
+    sysSpuThreadGroupJoin(group, &cause, &status);
+    sysSpuThreadGroupDestroy(group);
+    memcpy(busy, kept, sizeof kept);
+    busy_size = size;
+    return cause << 16 | status;
+}
+
+static void six_raw(void)
+{
+    static char text[1200] = "0 left, six raw: ";
+    u32 raw[6], spus = 0, group = 0, cause, status, answer[2];
+    s32 load[2];
+    #define SAY() write_file("/dev_hdd0/tmp/loop.txt", text)
+    #define ADD(...) snprintf(text + strlen(text), sizeof text - strlen(text), __VA_ARGS__), SAY()
+    ADD("installed %d; ", lend_install());
+    ADD("took after %d ms; ", take_again());
+    describe(text, sizeof text, "seven");
+    ADD("7,6: ");
+    s32 r = want_spus(7, 6);
+    ADD("%x; ", (unsigned)r);
+    describe(text, sizeof text, "then");
+    for (; spus < 6; spus++) {
+        lv2syscall2(160, (u64)(uintptr_t)&raw[spus], 0);
+        if (p1)
+            break;
+        start_raw(raw[spus]);
+    }
+    ADD("%u raw; ", (unsigned)spus);
+    describe(text, sizeof text, "now");
+    answer[0] = short_program();
+    ADD("thread says %x; ", (unsigned)answer[0]);
+    start_thread(&group);
+    sysUsleep(20000);
+    load[0] = sysModuleLoad(SYSMODULE_PNGDEC);
+    ADD("loaded %x, lent %llu; ", (unsigned)load[0], (ull)lend_count());
+    describe(text, sizeof text, "lent");
+    ADD("again after %d ms; ", take_again());
+    describe(text, sizeof text, "back");
+    u32 busy_now = 0;
+    for (u32 i = 0; i < spus; i++)
+        busy_now += RAW(raw[i], 0x44024) & 1;
+    sysSpuThreadGroupTerminate(group, 0);
+    sysSpuThreadGroupJoin(group, &cause, &status);
+    sysSpuThreadGroupDestroy(group);
+    answer[1] = short_program();
+    ADD("%u raw at work, thread says %x; ", (unsigned)busy_now, (unsigned)answer[1]);
+    if (spus == 6) {                        /* number 5 goes back to the threads, like when a video begins */
+        RAW(5, 0x4401C) = 0;
+        sysUsleep(2000);
+        { lv2syscall1(161, raw[5]); }
+        spus = 5;
+        r = want_spus(7, 5);
+        ADD("7,5: %x; ", (unsigned)r);
+        describe(text, sizeof text, "then");
+    }
+    load[1] = sysModuleLoad(SYSMODULE_JPGDEC);
+    ADD("loaded %x; ", (unsigned)load[1]);
+    for (u32 i = 0; i < spus; i++)
+        RAW(raw[i], 0x4401C) = 0;
+    sysUsleep(2000);
+    for (u32 i = 0; i < spus; i++)
+        { lv2syscall1(161, raw[i]); }
+    lend_change(0);
+    lend_remove_call();
+    describe(text, sizeof text, "end");
+    ADD("done\n");
+}
+
+/* Like the port: two threads work on SPUs 5 and 6, and number 5 goes to the raw SPUs and back again and again. */
+static void six_raw_again(int rounds)
+{
+    static char text[1200];
+    u32 raw[6], spus = 0, group[2], cause, status;
+    s32 r = 0, load = 0;
+    u32 done = 0;
+    snprintf(text, sizeof text, "0 left, again: ");
+    ADD("installed %d; ", lend_install());
+    ADD("took after %d ms; ", take_again());
+    r = want_spus(7, 5);
+    for (; spus < 5; spus++) {
+        lv2syscall2(160, (u64)(uintptr_t)&raw[spus], 0);
+        if (p1)
+            break;
+        start_raw(raw[spus]);
+    }
+    start_thread(&group[0]);
+    start_thread(&group[1]);
+    sysUsleep(50000);
+    ADD("7,5: %x, %u raw, two threads; ", (unsigned)r, (unsigned)spus);
+    for (; (int)done < rounds && !r; done++) {
+        if (!done)
+            ADD("asks; ");
+        r = lend_change(3);
+        if (!done)
+            ADD("7,6: %x; ", (unsigned)r);
+        if (r)
+            break;
+        { lv2syscall2(160, (u64)(uintptr_t)&raw[5], 0); r = (s32)p1; }
+        if (!done)
+            ADD("raw %x, id %u; ", (unsigned)r, (unsigned)raw[5]);
+        if (r)
+            break;
+        start_raw(raw[5]);
+        if (!done)
+            ADD("works; ");
+        sysUsleep(20000);
+        if (done == 1) {
+            load = sysModuleLoad(SYSMODULE_PNGDEC);
+            ADD("loaded %x; ", (unsigned)load);
+            ADD("again after %d ms; ", take_again());
+        }
+        RAW(raw[5], 0x4401C) = 0;
+        sysUsleep(2000);
+        { lv2syscall1(161, raw[5]); r = (s32)p1; }
+        if (!done)
+            ADD("ended %x; ", (unsigned)r);
+        r = want_spus(7, 5);
+        if (!done)
+            ADD("7,5: %x; ", (unsigned)r);
+        sysUsleep(20000);
+    }
+    ADD("%u rounds, last %x; ", (unsigned)done, (unsigned)r);
+    lend_change(0);
+    for (u32 i = 0; i < 2; i++) {
+        sysSpuThreadGroupTerminate(group[i], 0);
+        sysSpuThreadGroupJoin(group[i], &cause, &status);
+        sysSpuThreadGroupDestroy(group[i]);
+    }
+    for (u32 i = 0; i < spus; i++)
+        RAW(raw[i], 0x4401C) = 0;
+    sysUsleep(2000);
+    for (u32 i = 0; i < spus; i++)
+        { lv2syscall1(161, raw[i]); }
+    lend_remove_call();
+    describe(text, sizeof text, "end");
+    ADD("done\n");
+}
+
 int main(void)
 {
     char text[200];
@@ -213,6 +368,10 @@ int main(void)
 #ifdef FILLER
     *(volatile u8 *)filler;                 /* keeps it */
 #endif
+    if (what == SIX_RAW || what == SIX_RAW_AGAIN) {
+        what == SIX_RAW ? six_raw() : six_raw_again(wait);
+        return 0;
+    }
     if (what == AUTOMATIC || what == RAW_BUSY || what == MAILBOX || what == SIGNALS || what >= LEFTOVERS) {
         if (what >= LEFTOVERS)              /* 13: all, otherwise 13 + the sum of which ones */
             add_leftovers(what == LEFTOVERS ? 7 : what - LEFTOVERS);
