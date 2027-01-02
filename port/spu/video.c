@@ -159,6 +159,11 @@ void poll(void)
         left_at = 0;
     }
     unsigned round = counts[4]++;
+    if (!(round & 255)) {                                   /* the other SPU can go at any time, see source/lend.S */
+        move(block, SOUND_SHADOW + CLOCK, 16, MFC_GET_CMD);
+        wait_for(1u << TAG);
+        alone = block[1];
+    }
     int work = tell(!(round & 15));
     running = 1;
     /* A new command usually comes soon. Looking for it here is quicker than one more round of the decoder's loop. */

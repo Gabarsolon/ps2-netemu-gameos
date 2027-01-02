@@ -51,8 +51,6 @@ The entry opens a list of games. X starts the chosen one, circle goes back to th
 - The console can freeze while the program loads when an XMB plugin keeps asking Cobra for the list of processes. The automatic PS1
   switch of CRT Toolset 1.7.0 (`crt_ps1_auto.sprx`) does this every 5 seconds. Without it 300 starts out of 300 worked.
 - The busiest scenes of a video skip about one picture in five. The sound stays in time.
-- The console sometimes freezes when a running game is ended from outside or with L1 + R1 + Select + Start. "Quit Game" has not
-  done this so far.
 
 ## Documents
 

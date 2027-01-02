@@ -2,7 +2,9 @@
  * hypervisor. test5_rawspu6 shows that both parts work on the console. Not compiled for RPCS3, which has none of it. */
 #ifdef CONSOLE
 #include <sys/lv2_syscall.h>
+#include <sys/thread.h>
 #include "emu.h"
+#include "lend.h"
 
 #define KERNEL 0x8000000000000000ULL
 #define FLAGS (KERNEL + 0xEBD88)            /* call 670: rlwinm r27,r4,0,20,27 ; mr r28,r3 */
@@ -44,59 +46,76 @@ s32 with_small_pages(s32 (*open)(void))
     return r;
 }
 
-/* The seventh SPU. The kernel counts 6 normal ones and 1 extra, and gives out the extra one only to a program that wants 7 normal
- * ones and no raw ones (read: 0x4ade0, 0x38328). So the port asks for 7 normal ones, counts the extra one as normal and then asks
- * for 7 with 5 raw ones. At the end it goes back, or GameOS would miss it. Words of the record: normal, extra, in use, raw. */
+/* The seventh SPU. The kernel counts 6 normal ones and 1 extra. The extra one goes to the kernel's scheduler here, so that the
+ * sound program and the video decoder have an SPU each. GameOS needs it back whenever it decrypts something, also in the middle
+ * of a game: lend.S sees to that. The thread here takes it again after a second, and tells the two SPU programs whether they
+ * have to share. Words of the record: normal, extra, in use, raw, threads. */
 #define SPU_RECORD (KERNEL + 0x3490A8)
-#define SIX_AND_ONE 0x0000000600000001ULL
-#define SEVEN 0x0000000700000000ULL
-int seventh_spu;                            /* the port has it */
+#define ALONE (SPU_SHADOW + 0x54084)        /* after CLOCK in spu/common.h: each of the two has an SPU of its own */
 
-static s32 want_spus(u32 all, u32 raw) { lv2syscall2(169, all, raw); return (s32)p1; }
+static volatile u32 seventh_thread;         /* 1: runs, 2: shall end */
+static sys_ppu_thread_t seventh_id;
 
-static void log_spus(u64 record, const char *when, s32 r)
+static void log_spus(const char *when, s32 r)
 {
+    u64 record = peek(SPU_RECORD);
     LOG("  SPUs %s: %x; %llx %llx %llx\n", when, (unsigned)r, (unsigned long long)peek(record), (unsigned long long)peek(record + 8),
         (unsigned long long)peek(record + 16));
 }
 
-void take_spus(u32 raw)
+static void seventh(void *nothing)
 {
-    u64 record = peek(SPU_RECORD), counts = record >> 60 == 8 ? peek(record) : 0;
-    s32 r = -1;
-    if (counts == SIX_AND_ONE || counts == SEVEN) {
-        log_spus(record, "before", 0);
-        r = want_spus(7, 0);
-        log_spus(record, "7 normal", r);
-        if (!r) {
-            poke(record, SEVEN);
-            r = want_spus(7, raw);
-            log_spus(record, "7 with raw", r);
-            if (r) {
-                poke(record, SIX_AND_ONE);
-                log_spus(record, "back", want_spus(6, 0));
-            }
+    u64 lent = 0, count;
+    u32 have = 0, times = 0;
+    for (u32 round = 0; seventh_thread == 1; round++) {
+        sleep_us(20000);
+        count = lend_count();
+        if (have && count != lent) {
+            U32(ALONE) = have = 0;
+            LOG("  the seventh SPU goes to GameOS, number %llu\n", (unsigned long long)count);
+        }
+        if (!have && round % 5 == 0 && !lend_change(1)) {
+            lent = count;
+            U32(ALONE) = have = 1;
+            if (times++ < 3)
+                log_spus("with the seventh", 0);
         }
     }
-    seventh_spu = !r;
-    if (r)
-        LOG("  6 SPUs: %x\n", (unsigned)want_spus(6, raw));
+    U32(ALONE) = 0;
+    sysThreadExit(0);
 }
 
-/* After the SPU threads are gone: takes SPU 6 out of the scheduler. The number of raw SPUs stays as it is, like after every run
- * with 6. */
+void take_spus(u32 raw)
+{
+    lv2syscall2(169, 6, raw);
+    s32 r = (s32)p1, installed = lend_install();
+    log_spus("6", r);
+    LOG("  lending to GameOS: %d\n", (int)installed);
+    if (!r && !installed) {
+        seventh_thread = 1;
+        sysThreadCreate(&seventh_id, seventh, NULL, 300, 0x4000, THREAD_JOINABLE, (char *)"seventh SPU");
+    }
+}
+
+int has_seventh_spu(void) { return peek(peek(SPU_RECORD)) >> 32 == 7; }
+
+/* The number of raw SPUs stays as it is, like after every run. */
 void give_spus_back(void)
 {
-    u64 record = peek(SPU_RECORD);
-    if (!seventh_spu)
+    u64 unused;
+    if (!seventh_thread)
         return;
-    log_spus(record, "at the end", 0);
-    poke(record, SIX_AND_ONE);
-    s32 r = want_spus(6, (u32)peek(record + 8));
-    if (r)
-        poke(record, SEVEN);
-    log_spus(record, "6 again", r);
-    seventh_spu = 0;
+    seventh_thread = 2;
+    sysThreadJoin(seventh_id, &unused);
+    log_spus("at the end", 0);
+    log_spus("given back", lend_change(0));
+    LOG("  the hypervisor: off %d, state %u, then %u; removed %d, %u more requests, still there %u times so far; did not run %u times\n",
+        (int)lend_word(9), (unsigned)lend_word(10), (unsigned)lend_word(11), (int)lend_word(5), (unsigned)lend_word(6),
+        (unsigned)lend_word(7), (unsigned)lend_word(8));
+#ifndef LEND_LOOK
+    lend_remove_call();
+#endif
+    seventh_thread = 0;
 }
 
 /* Shows part of the local store of a raw SPU to the graphics chip. */

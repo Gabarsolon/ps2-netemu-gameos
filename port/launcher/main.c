@@ -307,7 +307,7 @@ int main(void)
 #ifndef GUI_TEST
         /* The PS button opens GameOS's own menu during a game, too. There nobody sees it, but it stays and would cover the list.
          * Only the same button closes it. */
-        if (old_menu && !closed && round % 240 == 60 && round < 960) {
+        if (old_menu && !closed && round % 240 == 60 && round < 3600) {
             sys_ppu_thread_t thread;
             sysThreadCreate(&thread, press_ps_button, NULL, 1500, 0x4000, 0, (char *)"PS button");
         }

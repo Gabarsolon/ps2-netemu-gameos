@@ -1,16 +1,33 @@
 # Agent notes
 
 Goal: `ps2_netemu` runs as a GameOS process, like `ps1_netemu`, so the XMB, PS button, network and plugins stay
-alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim about what is possible, and
-[docs/PLAN.md](docs/PLAN.md) before choosing the next piece of work.
+alive. This works: games start from a list on the XMB, from the disc drive or as images. The work now is speed,
+compatibility and no freezes. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim about what is
+possible, [docs/CALLS.md](docs/CALLS.md) for what was found out so far, and [docs/PLAN.md](docs/PLAN.md) before choosing
+the next piece of work.
+
+**Keep this file up to date (the user's rule):** whenever something turns up that the next session should know, such as a
+measured limit, a trap, a better way to test or a decision of the user, add it here in the same session, and correct
+what has become wrong. Details about the emulator and GameOS go to `docs/CALLS.md`.
 
 ## Terms
 - **LV1**: the hypervisor. **LV2**: the GameOS kernel. **GameOS**: LV2 plus the XMB and everything above it.
 - **Effective address**: what an instruction uses. **Virtual address**: what the emulator's segment map turns it
   into, and what `tools/memmap.py` lists. Say which one you mean.
 - **EE** / **IOP**: the PS2's main and I/O processors.
-- **Guest**: a SELF of type 3 that runs in place of LV2. `ps2_netemu` is one today.
-- **Process**: a SELF of type 4 that runs on LV2. This is the target.
+- **Guest**: a SELF of type 3 that runs in place of LV2. Sony's `ps2_netemu` is one.
+- **Process**: a SELF of type 4 that runs on LV2. The port is one.
+
+## Seven SPUs
+- **Mandatory: the port uses 7 SPUs.** They give better performance, and the user decided it. Do not go back to 6, also
+  not as a quick way out of a fault. Six are only for a comparison or when the kernel refuses the seventh.
+- Five are the emulator's raw SPUs, one runs the sound program and one the video decoder.
+- **Measured:** GameOS decrypts programs and system libraries on an SPU of its own, which gets no turn while the port has
+  the seventh. Without more care, any load in that time freezes the console, at once or when the game ends. So
+  `port/source/lend.S` runs in the kernel and gives the seventh back before each such job, and the port takes it again
+  after a second without one. `test/test9_seventh_spu` shows the freeze (4) and the cure (9).
+- **Order at the end: give the seventh SPU back first, then end the SPU threads.** The other way round freezes the console.
+- The sound program and the video decoder must work on one SPU and on two, and change between the two at any time.
 
 ## Evidence
 - Label every finding **read** (seen in the binary), **measured** (seen on the console) or **assumed**.
@@ -28,8 +45,13 @@ alive. Read [docs/FEASIBILITY.md](docs/FEASIBILITY.md) before making a claim abo
   through webMAN. `ne_dump2.py` decompiles
   the whole emulator into `ne/` in about a minute, and `q.py` searches the result. Run them with `python -I`,
   because `local/dis.py` hides a standard module.
+- `port/source` is the process, `port/spu` the code added to the two SPU programs, and `port/launcher` the list of games.
+  `tools/merge.py` joins the emulator and the port. `test/` has small programs that each answer one question.
+- `local/port_console.sh` builds three programs: `PORT.SELF` (the emulator with the port), and the list twice, as
+  `EBOOT.BIN` for the XMB and as `MENU.SELF` for the way back from a game.
 - Commit only our own code and notes. Sony files, dumps, decompiled output and console details (address, IDs)
-  stay in `local/`.
+  stay in `local/`. The repository is public. `PORT.SELF` contains Sony's emulator, so it never goes into a commit or a
+  release.
 - `../ps2-netemu-disc` is off limits by the user's order, its `AGENTS.md` included. The exceptions are `tools/`,
   `docs/AUTOMATION.md`, `docs/SERVO_POWER_BUTTON.md` and `pico-servo/README.md`. Never print the configuration of
   `ps3_power_manager.py`.
@@ -51,6 +73,13 @@ The user wants short test cycles: "improve times without downgrading quality". T
 - Run independent commands in parallel and put several questions into one run.
 - Read files from the console over HTTP and upload over FTP. Do not break off an FTP read of a disc image. When FTP hangs,
   `/netstatus.ps3?stop-ftp` and `?start-ftp` restart it. After that check in the log that the new build really runs.
+- In loops poll a small file such as `/dev_hdd0/tmp/port.run`, not the log: many broken-off reads of the log hang webMAN's FTP.
+  Delete the result file of the last run first, or an old result looks like a new one.
+- **Find the step that causes a freeze by cutting the set-up**: `local/cut.sh <step> <seconds>` lets the port start itself again
+  and again from one step (`port.cut`, `port.again`). This found in an hour what guesses in a small program did not.
+  `local/quick.sh` reloads the full game every 7 seconds. Both save the kernel's memory at a hang (`local/caught.sh`).
+- **Rare freezes: write a small program for the suspect** and let it start itself again and again. `test9` does 200 starts in
+  100 seconds, the whole port needs 30 seconds for one.
 - `USRDIR/port.patch` changes words of the game in memory (address, old word, new word), for example to record values.
 - Keep the plug off for 30 seconds when a power cycle is needed. Less is not proven to work.
 - Do not ask for permission to start, reload or stop the port, and keep going until there is something for the user to
@@ -61,7 +90,8 @@ The user wants short test cycles: "improve times without downgrading quality". T
    the XMB. Close "The system was not turned off properly" with Back: `http://<console>/pad.ps3?circle`.
    After a power cut the console asks to set the time and date. Do not set it, just press X:
    `http://<console>/pad.ps3?cross`. Do all of this yourself with webMAN's virtual pad instead of asking the user.
-2. Turn on automatic start after a power cut: `http://<console>/syscall.ps3?377|1`. It is cleared by every boot.
+2. After every boot: turn on automatic start after a power cut (`http://<console>/syscall.ps3?377|1`), and unload the
+   plugin `crt_ps1_auto.sprx`, which freezes the console while programs start. `local/after_boot.sh` does the second.
 3. Sign the app with the output file already named `EBOOT.BIN`. The signature covers the file name, and any other
    name ends in error `80029533` at launch. RPCS3 does not check this.
 4. Copy the app to `/dev_hdd0/game/<ID>/` over FTP and confirm that `USRDIR/EBOOT.BIN` is there. With an unknown
@@ -70,6 +100,12 @@ The user wants short test cycles: "improve times without downgrading quality". T
    XMB is back.
 6. If the console hangs, cut and restore power with the Tapo plug through `ps3_auto.py`. Run `recover` and
    `restart` without a time limit: stopped halfway, they leave the plug off.
+
+When a program hangs but webMAN still answers, save the kernel's memory before anything else: `/dump.ps3?lv2` writes
+`/dev_hdd0/dump_lv2.bin`. Compare its threads with a dump of the healthy console (`local/alive.py`).
+
+Never read memory or registers through webMAN's system call page (`syscall.ps3?8|...`, `syscall.ps3?6|...`). Both crashed a
+healthy console. Use the dump, or let a program of ours read and log it.
 
 A hang loses files created shortly before it. Upload the log file first and let the app write into it, as
 `local/console.sh` does. Open it without `O_TRUNC`. Resume a faulting thread only once it is parked, or LV2 panics.

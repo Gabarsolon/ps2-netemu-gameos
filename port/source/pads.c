@@ -161,6 +161,16 @@ static void ps_button_thread(void *nothing)
     }
 }
 
+/* For the end of a run: GameOS's menu would lie over the next program. The same button closes it. */
+void close_system_menu(void)
+{
+    for (u32 tries = 0; system_menu && tries < 3; tries++) {
+        ask_webman("/pad.ps3?psbtn");
+        for (u32 ms = 0; system_menu && ms < 1500; ms += 10)
+            sleep_us(10000);
+    }
+}
+
 static void xmb_thread(void *nothing)
 {
     (void)nothing;

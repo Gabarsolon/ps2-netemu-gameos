@@ -86,9 +86,9 @@ int drive_start(char *path, u32 size);
 void drive_unlock(void);
 void drive_stop(void);
 s32 ask_webman(const char *page);
-extern int seventh_spu;
 void take_spus(u32 raw);
 void give_spus_back(void);
+int has_seventh_spu(void);
 u32 gamepad_master(void);                                   /* kernel.c */
 s64 drive_read(u64 offset, void *at, s32 size);
 u64 drive_size(void);
@@ -125,6 +125,7 @@ u32 display_flip(u32 to, u32 offset);
 void display_save(void);
 extern volatile u32 clearing;                               /* calls.c: address in an SPU */
 extern volatile u32 quit_wanted;                            /* pads.c: 1 the XMB wants it, 2 the player */
+void close_system_menu(void);
 extern volatile u32 system_menu;                            /* pads.c: GameOS's own menu is open */
 void vector_mode(int like_ps2);                            /* kernel.c, console only */
 void patch_load(void);                                     /* patch.c */

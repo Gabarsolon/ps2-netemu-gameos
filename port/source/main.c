@@ -264,6 +264,9 @@ static void clean_up(void)
     shutting_down = 1;
     LOG("threads stop\n");
     pads_stop();
+    /* Before the SPU threads end: now the kernel moves the one on the seventh SPU away, with all its copies finished. When a thread
+     * ended on that SPU, GameOS's own program got stuck there afterwards, and the console froze (measured). */
+    give_spus_back();
     sound_stop();
     audio_stop();
     sleep_us(20000);
@@ -282,7 +285,6 @@ static void clean_up(void)
         lv2syscall1(161, n);
         LOG("SPU %u: %x\n", (unsigned)n, (unsigned)p1);
     }
-    give_spus_back();
     vector_mode(0);
     LOG("cleaned up\n");
 }
@@ -349,6 +351,8 @@ void leave(const char *why)
         sleep_us(1000000);
     LOG("port stopped: %s\n", why);
 #ifdef CONSOLE
+    if (again == MENU)
+        close_system_menu();
     clean_up();
     if (again) {
         s32 note;
@@ -502,11 +506,27 @@ static void code_check(void)
 
 /* Test help: the address of the step before which the program ends, as text in a file. */
 static u32 cut_at;
+/* With the file port.again it does not end there: it waits for the seventh SPU and starts itself again, to look for rare freezes. */
+static void leave_early(const char *why)
+{
+#ifdef CONSOLE
+    sysFSStat file;
+    if (!sysLv2FsStat("/dev_hdd0/game/TESTHIM01/USRDIR/port.again", &file)) {
+        again = AGAIN;
+        quick = 1;
+        for (u32 i = 0; i < 300 && !has_seventh_spu(); i++)
+            sleep_us(10000);
+        LOG("seventh SPU: %d\n", has_seventh_spu());
+        sleep_us(300000);
+    }
+#endif
+    leave(why);
+}
 static void step(u32 code)
 {
     LOG("  %x\n", (unsigned)code);
     if (code == cut_at)
-        leave("cut");
+        leave_early("cut");
 }
 static int from_drive = 1;
 #define STEP(code, ...) (step(code), emu(code, __VA_ARGS__), code_check())
@@ -670,7 +690,7 @@ static void stage(u32 number)
     log_pause = number == 3 ? pause_wanted : 0;
     LOG("stage %u of %u passed\n", (unsigned)number, (unsigned)last_stage);
     if (number >= last_stage)
-        leave("last stage");
+        leave_early("last stage");
 }
 
 /* The PS2 image to start: one line in this file, without /dev_hdd0. */
@@ -706,6 +726,18 @@ int main(void)
         sysLv2FsWrite(out, blank, size - i < sizeof blank ? size - i : sizeof blank, &done);
     sysLv2FsLSeek64(out, 0, 0, &done);
     LOG("port starts at %llx\n", (unsigned long long)__builtin_ppc_get_timebase());
+#ifdef CONSOLE
+    {                                       /* for test scripts: a small file that changes with each start */
+        static char id[20];
+        s32 file;
+        u64 done;
+        snprintf(id, sizeof id, "%016llx\n", (unsigned long long)__builtin_ppc_get_timebase());
+        if (!sysLv2FsOpen("/dev_hdd0/tmp/port.run", SYS_O_WRONLY | SYS_O_CREAT, &file, 0666, NULL, 0)) {
+            sysLv2FsWrite(file, id, 17, &done);
+            sysLv2FsClose(file);
+        }
+    }
+#endif
     read_last_stage();
     patch_load();
     read_disc_path();

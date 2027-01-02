@@ -117,7 +117,6 @@ void sound_start(void)
     U32(SPU_SHADOW + 0x1ABA0) = SOUND_READY;
     U32(SPU_SHADOW + 0x44014) = 1;                          /* the message that the start function waits for */
     U32(SPU_SHADOW + 0x44004) = 0x1234;
-    U32(SPU_SHADOW + 0x54080 + 4) = (u32)seventh_spu;       /* CLOCK in spu/common.h: the decoder has an SPU of its own */
     emu(0x1FF18, 0, 0, 0, 0);
     start(&sound, SPU_SHADOW, LOADED, ENTRY);
 }

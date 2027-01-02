@@ -89,14 +89,36 @@ share an SPU with a role that is idle during video.
   and takes it away again when fewer are. Raw SPUs come only from the 6 normal ones, so asking for 7 with any raw SPU is
   accepted but leaves one raw SPU missing. The choice is 7 normal threads, or 6 in total as soon as one is raw.
 - The emulator's main CPU code reaches into the SPUs directly, which needs raw SPUs. So the seventh does not help, unless
-  the kernel's counts are changed. That works (**measured**, 2027-01-02): the port asks for 7 normal SPUs, changes the record at
-  `0x80000000003490A8` from "6 normal, 1 extra" to "7 normal, 0 extra", and asks again for 7 with 5 raw ones. At the end it puts
-  the counts back (`take_spus` and `give_spus_back` in `port/source/kernel.c`). Only memory is changed, not the flash.
-- The extra SPU also belongs to the system's security services. The PS3 developer wiki says that most of them stop
-  working while Linux uses it.
+  the kernel's counts are changed. That works (**measured**, 2027-01-02): the record at `0x80000000003490A8` goes from "6 normal,
+  1 extra" to "7 normal, 0 extra", and the extra SPU to the kernel's scheduler. Only memory is changed, not the flash.
 
-So the port uses 7 SPUs: 5 raw ones and 2 normal threads, one for the sound program and one for the video decoder. When the kernel
-refuses the seventh, both programs share one SPU.
+**GameOS needs that SPU for itself, for moments.** Measured on 2027-01-02 with `test/test9_seventh_spu`:
+- The kernel decrypts programs and system libraries on an SPU of its own (number `0xb` at the hypervisor, object at `0x3ddf48`).
+  The hypervisor gives it no turn while the extra SPU exists. The thread `_self_decrypter` then waits for ever. Loading one
+  system library was enough to freeze the console at once. With 6 SPUs the same load works.
+- This was the cause of the freezes at the end of a game: the XMB had loaded something in the meantime, or the next program was
+  loaded while the port still had the SPU.
+- All such jobs begin with the function at `0x349d8` (six calls in the kernel). The port puts a branch there
+  (`port/source/lend.S`). It gives the extra SPU back before the job, with the same functions and the same lock that call 169
+  uses. A thread of the port takes it again when there has been no job for a second. In between the sound program and the
+  decoder share an SPU. The branch stays until the console is turned off and does nothing when nobody has the seventh SPU.
+- A program must still give the SPU back at its end. When one ended without that, the XMB did not start another program.
+
+**Two more ways to freeze** (measured the same day, by ending the set-up of the port at chosen steps and starting it again):
+- *The new SPU never runs.* `0x358c4` in the kernel waits until the hypervisor has put the new SPU on a real one (word `0xf00` of
+  its shadow registers becomes 3). It has no time limit, and the caller holds the lock of the SPUs. In about one of ten starts
+  that never happened. So `lend.S` makes the SPU itself (`0x3568c`), waits 50 ms at most, removes it again, and the port tries
+  again 100 ms later.
+- *A thread ends on the seventh SPU.* With the sound program and the decoder both running, ending them and giving the SPU back
+  afterwards froze the console at the next program, often the first time. GameOS's own SPU was then on a real one (3) and
+  never finished, with no interrupt waiting. Each program alone did not do it. The port now gives the SPU back first. The kernel
+  then moves the thread away like it does for a loan, and the threads end on a normal SPU. What exactly stays behind in the SPU
+  is not known. Full mailboxes, unread signals, an event mask, a running decrementer and a reservation did not reproduce it.
+- The kernel destroys the extra SPU while it is still on a real one. Linux switches it off first (hypervisor call 65), and so does
+  `lend.S` now. The state goes from 3 to 0 before the SPU is removed. This alone did not cure the second freeze.
+
+So the port uses 7 SPUs: 5 raw ones and 2 normal threads, one for the sound program and one for the video decoder. While GameOS has
+the seventh, both programs share one SPU.
 
 **The eighth SPU is ruled out.** Forum reports conflict on whether it can be switched on, but Linux still saw 7 after
 the setting was changed, and a chip that marks it as defective ignores the setting. The setting is in the system
@@ -365,8 +387,6 @@ ahead into a cache, and the other tasks run while one waits, on the event of the
   walks the kernel's table of processes without a lock. **Assumed:** it meets a process that is only half set up or already gone.
 
 ### Known faults
-- The console sometimes freezes at the end of a run that is broken off (command file, 3 of about 7 times on 2027-01-02). The port's own clean-up is
-  complete by then, and webMAN answers for some seconds more. The reason is not known. "Quit Game" has not done it so far.
 - When the emulator gives up inside an interrupt handler, call 161 for that SPU never returns.
 
 ### The video decoder's messages
