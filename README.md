@@ -28,10 +28,15 @@ You also need webMAN MOD, which has to be running for discs in the drive.
 
 No Sony files are included. You make `PORT.SELF` from the emulator of your own console:
 
-1. Copy `/dev_flash/ps2emu/ps2_netemu.self` from your console and decrypt it to an ELF, for example with scetool.
+1. Copy `/dev_flash/ps2emu/ps2_netemu.self` from your console and decrypt it to an ELF. The keys in older scetool / ps3tools
+   releases stop at 3.65 or 4.25; for 4.93 you need a tool or key set that covers it (for example the keys used by
+   ManaGunZ's 4.93 version). You must supply this file yourself: it is Sony's emulator, so it is not in this repository.
 2. Get `make_self`, which is part of [PSL1GHT](https://github.com/ps3dev/PSL1GHT) and of the PS3 toolchains. You need Python 3, too.
-3. In the folder of the release, run
+   Linux and Windows both work: `make_self` is a Linux program, `make_self.exe` the one for Windows.
+3. Clone this repository (or the folder of a release) and run
    `python tools/build.py ps2_netemu.elf copy-to-ps3/dev_hdd0/game/TESTHIM01/USRDIR --make-self <path of make_self>`
+   (with `make_self` in the current folder: `--make-self ./make_self`).
+   `port.elf`, `port.trap` and `copy-to-ps3` are in the repository, so a fresh clone builds.
 4. Install `PS2GAMEOS.pkg`. The XMB then has the entry "PS2 in GameOS (test)".
 5. Copy the folder `copy-to-ps3/dev_hdd0/game/TESTHIM01` to `/dev_hdd0/game/` on the console, into the one that is there.
 
@@ -48,7 +53,10 @@ The entry opens a list of games. X starts the chosen one, circle goes back to th
 
 - **From a disc:** put a PS2 DVD in and choose "Disc drive". Original pressed discs are not tested yet. PS2 CDs do not work.
 - **From an image:** the list shows every `.iso` file in `/dev_hdd0/PS2ISO`.
-- **Memory card:** every game gets its own, `/dev_hdd0/savedata/vmc/<name>.VM2`. The game offers to format it.
+- **Memory card:** every game gets its own, `/dev_hdd0/savedata/vmc/<name>.VM2`. The game offers to format it. For a game from a disc the name is
+  the disc's number, such as `SLES_544.66.VM2`. Cards that you assign to a slot in the XMB are not used. To continue with a card that
+  you already have, copy it to that name while no game runs (not tested yet).
+- **Games with two discs:** changing the disc while a game runs does not work yet.
 - **Controllers:** the first one to press a button is controller 1. The emulator's menu can change the numbers.
 - **The PS button** opens and closes the emulator's menu. "Quit Game" there, or L1 + R1 + Select + Start for a second, goes back
   to the list.
