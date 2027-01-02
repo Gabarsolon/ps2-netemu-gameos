@@ -35,6 +35,13 @@ No Sony files are included. You make `PORT.SELF` from the emulator of your own c
 4. Copy the folder `copy-to-ps3/dev_hdd0/game/TESTHIM01` to `/dev_hdd0/game/` on the console.
 5. Install `PS2GAMEOS.pkg`. The XMB then has the entry "PS2 in GameOS (test)".
 
+### One package with everything
+
+With a clone of this repository and a PS3 SDK (ps3dk with CMake files, plus CMake and Ninja) you can make one package that holds
+the list, the port and your own emulator: run `python tools/package.py`, or double-click `tools/make-pkg.bat` on Windows. It asks
+for the decrypted `ps2_netemu.elf`, the SDK's folder, the name, the version and the icon, and remembers the answers. The result is
+`out/PS2GAMEOS-full-<version>.pkg`. It contains Sony's emulator, so it is for your own console only: do not publish it.
+
 ## Play
 
 The entry opens a list of games. X starts the chosen one, circle goes back to the XMB.
@@ -79,6 +86,7 @@ Python 3, no dependencies. They need your own decrypted `ps2_netemu.elf`.
 | `tools/kcalls.py <elf from spudma.py> <output> <address>` | sends the emulator's kernel calls to the port |
 | `tools/merge.py <elf from kcalls.py> <port elf> <output>` | joins both programs |
 | `tools/build.py <elf> [folder]` | runs all of these steps and signs the result |
+| `tools/package.py` | compiles the port and makes one package with everything, for your own console |
 | `tools/lockstep.py <original elf> <patched elf>` | where the patched code behaves differently from the original |
 | `tools/window.py` | whether the PS2 address space fits in a smaller window |
 | `tools/hvscan.py <elf>` | every kernel call and LV1 hypercall |

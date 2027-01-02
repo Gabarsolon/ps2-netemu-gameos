@@ -47,6 +47,9 @@ what has become wrong. Details about the emulator and GameOS go to `docs/CALLS.m
   because `local/dis.py` hides a standard module.
 - `port/source` is the process, `port/spu` the code added to the two SPU programs, and `port/launcher` the list of games.
   `tools/merge.py` joins the emulator and the port. `test/` has small programs that each answer one question.
+- `tools/package.py` (or `tools/make-pkg.bat`) makes one package with everything for the user's own console. It asks for the
+  name, the version and the rest; `--yes` takes the last answers. The result in `out/` holds Sony's emulator: never publish or
+  commit it. The title ID stays TESTHIM01, because the programs have their folder's name compiled in.
 - `local/port_console.sh` builds three programs: `PORT.SELF` (the emulator with the port), and the list twice, as
   `EBOOT.BIN` for the XMB and as `MENU.SELF` for the way back from a game.
 - Commit only our own code and notes. Sony files, dumps, decompiled output and console details (address, IDs)
